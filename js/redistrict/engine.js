@@ -945,7 +945,7 @@
         }
         return true;
       }
-      function moveWithOrphans(u, G, R, maxUnits, maxPop) {
+      function moveWithOrphans(u, G, R, maxUnits, maxPop, log) {
         if (assign[u] !== G || !onBorder(u, R)) return 0;
         const seen = new Set([u]), comps = [];
         for (let j = start[u]; j < start[u + 1]; j++) {
@@ -966,7 +966,7 @@
         for (const x of orphans) p += pop[x];
         if (p > maxPop) return 0;
         for (const x of orphans) forceMove(x, R);
-        if (districtOk(G) && districtOk(R)) return orphans.length;
+        if (districtOk(G) && districtOk(R)) { if (log) for (const x of orphans) log.push(x, G); return orphans.length; }
         for (let i = orphans.length - 1; i >= 0; i--) forceMove(orphans[i], G);
         return 0;
       }
@@ -1042,6 +1042,139 @@
           notes.push("Made " + fixed + " count" + (fixed === 1 ? "y" : "ies") + " whole again that had only a small piece in another district.");
           recomputePen(); if (fairOn) curFair = fairness(); partE = partisanE(); curE = energy();
         }
+      }
+      // ----- exact population balancing (a calculation instead of random moves) -----
+      // 1. Link the districts in a spanning tree over land borders (longest shared
+      //    borders first: more blocks to choose from).
+      // 2. From the leaves in, each district gets a whole-number target inside the
+      //    tolerance, chosen so the running rounding error stays small (the last
+      //    district then lands inside the tolerance too). That fixes exactly how many
+      //    people must cross each link.
+      // 3. Move most of them in big steps along the shared border, then finish with a
+      //    subset sum: from border blocks that can move on their own, pick the fewest
+      //    whose populations add up to exactly what's left (exposing the next row of
+      //    blocks and trying again if no combination fits).
+      // A link whose moves would break a lock (seats, curve, county splits) is undone
+      // and left to the usual balancing.
+      function exactBalance() {
+        const L = tol * ideal; // people
+        if (L < 0.5) return false;
+        // district adjacency over land, with shared border length
+        const shared = new Map();
+        for (let e = 0; e < E; e++) {
+          if (econn[e] !== 1) continue;
+          const a = assign[eu[e]], b = assign[ev[e]];
+          if (a === b) continue;
+          const key = a < b ? a * k + b : b * k + a;
+          shared.set(key, (shared.get(key) || 0) + g.elen[e]);
+        }
+        const edges = [...shared].sort((x, y) => y[1] - x[1]);
+        const par = new Int32Array(k); for (let d = 0; d < k; d++) par[d] = d;
+        const fnd = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+        const tadj = Array.from({ length: k }, () => []);
+        for (const [key] of edges) { const a = Math.floor(key / k), b = key % k, ra = fnd(a), rb = fnd(b); if (ra !== rb) { par[ra] = rb; tadj[a].push(b); tadj[b].push(a); } }
+        // children before parents
+        const order = [], seen = new Uint8Array(k);
+        for (let r = 0; r < k; r++) {
+          if (seen[r]) continue;
+          const st = [[r, -1, 0]]; seen[r] = 1;
+          while (st.length) {
+            const top = st[st.length - 1];
+            if (top[2] < tadj[top[0]].length) { const y = tadj[top[0]][top[2]++]; if (!seen[y]) { seen[y] = 1; st.push([y, top[0], 0]); } }
+            else { st.pop(); if (top[1] >= 0) order.push([top[0], top[1]]); }
+          }
+        }
+        let acc = 0, okLinks = 0;
+        searchCap = 60000;
+        try {
+          for (const [A, P] of order) {
+            // whole-number target for A: as close to where it is as possible, inside the
+            // tolerance, keeping the running error within half the tolerance
+            const lo2 = Math.ceil(Math.max(ideal - L, ideal - L / 2 - acc) - 1e-9);
+            const hi2 = Math.floor(Math.min(ideal + L, ideal + L / 2 - acc) + 1e-9);
+            if (lo2 > hi2) continue;
+            const tgtLo = lo2, tgtHi = hi2;
+            const m = dPop[A] < tgtLo ? dPop[A] - tgtLo : dPop[A] > tgtHi ? dPop[A] - tgtHi : 0;
+            if (m !== 0) {
+              const G = m > 0 ? A : P, R = m > 0 ? P : A;
+              const log = [];
+              const ok = transferExact(G, R, A, tgtLo, tgtHi, log);
+              // undo the link if it failed or broke a lock
+              if (!ok || !lockOk()) { for (let i = log.length - 2; i >= 0; i -= 2) forceMove(log[i], log[i + 1]); continue; }
+            }
+            okLinks++;
+            acc += dPop[A] - ideal;
+          }
+        } finally { searchCap = SEARCH_CAP; }
+        recomputePen(); if (fairOn) curFair = fairness(); partE = partisanE(); curE = energy();
+        return okLinks;
+      }
+      // move people across the G-R border until A (one of the two) is in [tgtLo, tgtHi]
+      function transferExact(G, R, A, tgtLo, tgtHi, log) {
+        const sign = A === G ? 1 : -1; // moving x people from G changes A by -sign*x
+        // people still to move (as a range), from A's current population
+        const need = () => sign > 0 ? [dPop[A] - tgtHi, dPop[A] - tgtLo] : [tgtLo - dPop[A], tgtHi - dPop[A]];
+        const canUse = (u) => !countyLockOn || cd[county[u] * k + R] > 0; // no new county split
+        const frontier = new Set();
+        for (let e = 0; e < E; e++) {
+          if (econn[e] !== 1) continue;
+          const a = eu[e], b = ev[e];
+          if (assign[a] === G && assign[b] === R) frontier.add(a); else if (assign[b] === G && assign[a] === R) frontier.add(b);
+        }
+        const take = (u) => {
+          if (moveUnit(u, R)) { log.push(u, G); return true; }
+          if (moveFail.startsWith("would cut")) { const [lo3, hi3] = need(); return moveWithOrphans(u, G, R, 300, hi3, log) > 0; }
+          return false;
+        };
+        const grow = (u) => { frontier.delete(u); for (let j = start[u]; j < start[u + 1]; j++) { const y = nbr[j]; if (nconn[j] === 1 && assign[y] === G) frontier.add(y); } };
+        // log entries can include orphans; grow from every unit that moved
+        const growAll = (from) => { for (let i = from; i < log.length; i += 2) grow(log[i]); };
+        const BIG = 400;
+        for (let round = 0; round < 200000; round++) {
+          let [lo3, hi3] = need();
+          if (hi3 < 0) return false;          // overshot (shouldn't happen)
+          if (lo3 <= 0) return true;          // A is inside its target range
+          const cands = [];
+          for (const u of frontier) { if (assign[u] !== G) { frontier.delete(u); continue; } if (canUse(u) && pop[u] <= hi3) cands.push(u); }
+          if (!cands.length) return false;
+          if (lo3 > BIG) {
+            // big steps: the biggest block that leaves room to finish exactly
+            cands.sort((a, b) => pop[b] - pop[a]);
+            let moved = false;
+            for (const u of cands) { if (pop[u] > lo3 - 50 && pop[u] > 0) continue; const before = log.length; if (take(u)) { growAll(before); moved = true; break; } }
+            if (!moved) { for (const u of cands) { const before = log.length; if (take(u)) { growAll(before); moved = true; break; } } }
+            if (!moved) return false;
+            continue;
+          }
+          // finish: fewest blocks whose people add up to something in [lo3, hi3]
+          const items = cands.filter((u) => pop[u] > 0 && pop[u] <= hi3);
+          const best = new Int32Array(hi3 + 1).fill(1 << 30), from = new Int32Array(hi3 + 1).fill(-1), via = new Int32Array(hi3 + 1).fill(-1);
+          best[0] = 0;
+          // 0/1 knapsack, fewest items (sums are small: at most BIG + a block)
+          for (let i = 0; i < items.length; i++) {
+            const w = pop[items[i]];
+            for (let x = hi3; x >= w; x--) if (best[x - w] + 1 < best[x]) { best[x] = best[x - w] + 1; from[x] = x - w; via[x] = i; }
+          }
+          // walk the predecessors back (each step takes off that block's people, so the
+          // picked blocks always add up to the goal; a repeated block means start over)
+          let goal = -1;
+          for (let x = lo3; x <= hi3; x++) if (best[x] < (1 << 30) && (goal < 0 || best[x] < best[goal])) goal = x;
+          if (goal > 0) {
+            const pick = [];
+            const used = new Set();
+            for (let x = goal; x > 0; x = from[x]) { const i = via[x]; if (i < 0 || used.has(i)) { pick.length = 0; break; } used.add(i); pick.push(items[i]); }
+            let all = pick.length > 0;
+            for (const u of pick) { const before = log.length; if (!take(u)) { all = false; break; } growAll(before); }
+            if (all) continue; // re-check the range (an orphan may have come along)
+          }
+          // no exact combination (or a block couldn't move): expose the next row by
+          // moving one more block that still fits, emptiest-first, and try again
+          cands.sort((a, b) => pop[a] - pop[b]);
+          let moved = false;
+          for (const u of cands) { if (pop[u] > hi3) break; const before = log.length; if (take(u)) { growAll(before); moved = true; break; } }
+          if (!moved) return false;
+        }
+        return false;
       }
       // one step of the tree balancing; false when every link is done
       function treeStep() {
@@ -1265,6 +1398,7 @@
           // exact target with a goal search still to come: balance only as far as the
           // search works (it loosens to +/-0.1% anyway); the later phases make it exact
           setTol(exactPop && phases.indexOf("search") > phaseIdx ? Math.max(baseTol, SEARCH_TOL_EXACT) : baseTol);
+          if (strictPop && !countyTreeOn && worstDev() > tol) exactBalance();
           wPart = 0; wComp = compact ? 0.1 : 0; wCty = wCounty * 0.05; T0 = tune.balanceT0; T1 = tune.balanceT1; recomProb = tune.balanceRecom;
           phaseBudget = Math.max(20000, searchBudget, 3 * n, 2000 * k);
         } else if (p === "search") {
@@ -1281,6 +1415,7 @@
         } else if (p === "final") {
           setTol(baseTol);
           if (countyLockOn && !countyTreeOn) tidySplits();
+          if (strictPop && !countyTreeOn && worstDev() > tol) exactBalance();
           wPart = fairOn ? tune.polishFair : 0; wComp = compact ? 1 : 0; wCty = wCounty;
           if ((!lock || (fairOn && lock.fair == null)) && mode !== "neutral") lock = currentLock();
           T0 = T1 = 1e-4; phaseBudget = Math.max(30000, 4 * n, 2000 * k); recomProb = 0;
@@ -1372,6 +1507,9 @@
           if (check && popOk()) { nextPhase(); return; }
           if (phaseStep >= phaseBudget && (treeDone || !countyTreeOn || forceSkip)) {
             if (strictPop && !forceSkip && keepBalancing()) return;
+            // a strict stage moving on (restart mode) keeps its target: final balancing
+            // still aims for it, and a finished map that misses it is retried
+            if (strictPop && !forceSkip) { nextPhase(); return; }
             const w = worstDev();
             notes.push("Couldn't reach ±" + (userTol * 100).toFixed(2) + "% population balance with whole " + unitName + "s; best was ±" + (w * 100).toFixed(3) + "%.");
             setTol(w + 1e-9); baseTol = tol;
@@ -1431,6 +1569,8 @@
             finishOrSmooth();
           } else if (phaseStep >= phaseBudget) {
             if (best) { const cur = assign.slice(); restore(best.assign); if (strictPop && !popOk()) restore(cur); }
+            // one more exact pass before giving up on this map
+            if (strictPop && !forceSkip && !popOk() && !finalRetried && !countyTreeOn) { finalRetried = true; exactBalance(); phaseStep = 0; return; }
             if (strictPop && !forceSkip && !popOk() && keepBalancing()) return;
             finishOrSmooth();
           }
@@ -1444,6 +1584,7 @@
       // only takes changes that make shapes tidier and keep every district within the
       // tolerance: moving an empty block, or swapping a protruding block for one that
       // dents in from the other side.
+      let finalRetried = false;
       function finishOrSmooth() {
         if (!compact || !strictPop || !popOk()) { phase = "done"; return; }
         phase = "smooth"; phaseStep = 0; phaseBudget = Math.max(20000, 2 * n);

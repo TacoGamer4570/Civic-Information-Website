@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=20261120d">
-  <link rel="stylesheet" href="css/redistrict.css?v=20261120d">
+  <link rel="stylesheet" href="css/styles.css?v=20261122">
+  <link rel="stylesheet" href="css/redistrict.css?v=20261122">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -146,7 +146,7 @@
               <option value="0.01">±1%</option>
               <option value="0.05" data-note="(state-legislative style)">±5%</option>
             </select>
-            <p class="hint small muted">How far any district may be from the ideal size. Real congressional maps are within a few people. <strong>Exact</strong> means every district's deviation from the ideal is −1, 0 or +1 person; the seat search works within ±0.1%, then the final steps balance block by block until every district is exact. If the finished map has a district outside this range, it's thrown away and the run starts over from a new random map (with a new seed), since that map is usually a dead end. Tighter settings take longer. With very many small districts the tightest settings may not be reachable: use <strong>Skip phase</strong> to stop balancing and keep the closest map.</p>
+            <p class="hint small muted">How far any district may be from the ideal size. Real congressional maps are within a few people. <strong>Exact</strong> means every district's deviation from the ideal is −1, 0 or +1 person; the seat search works within ±0.1%, then a direct calculation works out exactly how many people must cross each district border and picks border blocks that add up to that number. If the finished map has a district outside this range, it's thrown away and the run starts over from a new random map (with a new seed), since that map is usually a dead end. Tighter settings take longer. With very many small districts the tightest settings may not be reachable: use <strong>Skip phase</strong> to stop balancing and keep the closest map.</p>
           </div>
           <div class="rd-field">
             <label class="rd-label" for="rd-county">Keep counties whole</label>
@@ -334,8 +334,8 @@
     </div>
   </dialog>
 
-  <script src="js/redistrict/engine.js?v=20261120d"></script>
-  <script src="js/redistrict/map.js?v=20261120d"></script>
-  <script src="js/redistrict/app.js?v=20261120d"></script>
+  <script src="js/redistrict/engine.js?v=20261122"></script>
+  <script src="js/redistrict/map.js?v=20261122"></script>
+  <script src="js/redistrict/app.js?v=20261122"></script>
 </body>
 </html>
