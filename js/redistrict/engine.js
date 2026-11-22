@@ -1089,18 +1089,22 @@
         try {
           for (const [A, P] of order) {
             // whole-number target for A: as close to where it is as possible, inside the
-            // tolerance, keeping the running error within half the tolerance
-            const lo2 = Math.ceil(Math.max(ideal - L, ideal - L / 2 - acc) - 1e-9);
-            const hi2 = Math.floor(Math.min(ideal + L, ideal + L / 2 - acc) + 1e-9);
+            // tolerance, keeping the running error under the tolerance (so the district
+            // at the root, which takes whatever is left, lands inside it too)
+            const lo2 = Math.ceil(Math.max(ideal - L, ideal - L - acc) + 1e-6);
+            const hi2 = Math.floor(Math.min(ideal + L, ideal + L - acc) - 1e-6);
             if (lo2 > hi2) continue;
             const tgtLo = lo2, tgtHi = hi2;
             const m = dPop[A] < tgtLo ? dPop[A] - tgtLo : dPop[A] > tgtHi ? dPop[A] - tgtHi : 0;
             if (m !== 0) {
               const G = m > 0 ? A : P, R = m > 0 ? P : A;
-              const log = [];
+              const log = [], t0 = Date.now();
+              exactWhy = ""; exactTrace = treeLog ? [] : null;
               const ok = transferExact(G, R, A, tgtLo, tgtHi, log);
+              const lockBad = ok && !lockOk();
+              if (treeLog) treeLog.push({ exact: [A, P], sign: A === G ? "gives" : "gets", tgt: [tgtLo - ideal, tgtHi - ideal].map((x) => +x.toFixed(2)), people: Math.round(Math.abs(m)), ok: ok && !lockBad, why: lockBad ? "lock" : exactWhy, moved: log.length / 2, ms: Date.now() - t0, left: Math.round(dPop[A] - ideal), trace: exactTrace && exactTrace.slice(-12) });
               // undo the link if it failed or broke a lock
-              if (!ok || !lockOk()) { for (let i = log.length - 2; i >= 0; i -= 2) forceMove(log[i], log[i + 1]); continue; }
+              if (!ok || lockBad) { for (let i = log.length - 2; i >= 0; i -= 2) forceMove(log[i], log[i + 1]); continue; }
             }
             okLinks++;
             acc += dPop[A] - ideal;
@@ -1108,6 +1112,33 @@
         } finally { searchCap = SEARCH_CAP; }
         recomputePen(); if (fairOn) curFair = fairness(); partE = partisanE(); curE = energy();
         return okLinks;
+      }
+      let exactWhy = "", exactTrace = null;
+      function tradePair(G, R, lo3, hi3, frontier, log) {
+        const gs = [], rs = new Set();
+        for (const u of frontier) {
+          if (assign[u] !== G || (countyLockOn && cd[county[u] * k + R] === 0)) continue;
+          gs.push(u);
+          for (let j = start[u]; j < start[u + 1]; j++) { const y = nbr[j]; if (nconn[j] === 1 && assign[y] === R && (!countyLockOn || cd[county[y] * k + G] > 0)) rs.add(y); }
+        }
+        const rl = [...rs].sort((a, b) => pop[a] - pop[b]);
+        if (!gs.length || !rl.length) return false;
+        let tries = 0;
+        for (const a of gs) {
+          // b with pop[a] - pop[b] in [lo3, hi3]  ->  pop[b] in [pop[a] - hi3, pop[a] - lo3]
+          const bLo = pop[a] - hi3, bHi = pop[a] - lo3;
+          if (bHi < 0) continue;
+          let l = 0, h = rl.length;
+          while (l < h) { const mid = (l + h) >> 1; if (pop[rl[mid]] < bLo) l = mid + 1; else h = mid; }
+          for (let i = l; i < rl.length && pop[rl[i]] <= bHi; i++) {
+            if (++tries > 300) return false;
+            const b = rl[i];
+            if (!moveUnit(a, R)) break;          // a can't go: next a
+            if (moveUnit(b, G)) { log.push(a, G, b, R); return true; }
+            moveUnit(a, G) || forceMove(a, G);   // put a back
+          }
+        }
+        return false;
       }
       // move people across the G-R border until A (one of the two) is in [tgtLo, tgtHi]
       function transferExact(G, R, A, tgtLo, tgtHi, log) {
@@ -1122,6 +1153,12 @@
           if (assign[a] === G && assign[b] === R) frontier.add(a); else if (assign[b] === G && assign[a] === R) frontier.add(b);
         }
         const take = (u) => {
+          const before = dPop[A];
+          const r0 = takeRaw(u);
+          if (exactTrace && r0) exactTrace.push([pop[u], dPop[A] - before]);
+          return r0;
+        };
+        const takeRaw = (u) => {
           if (moveUnit(u, R)) { log.push(u, G); return true; }
           if (moveFail.startsWith("would cut")) { const [lo3, hi3] = need(); return moveWithOrphans(u, G, R, 300, hi3, log) > 0; }
           return false;
@@ -1132,18 +1169,19 @@
         const BIG = 400;
         for (let round = 0; round < 200000; round++) {
           let [lo3, hi3] = need();
-          if (hi3 < 0) return false;          // overshot (shouldn't happen)
+          if (hi3 < 0) { exactWhy = "overshot"; return false; }
           if (lo3 <= 0) return true;          // A is inside its target range
+          if (exactTrace) exactTrace.push(["need", lo3, hi3]);
           const cands = [];
           for (const u of frontier) { if (assign[u] !== G) { frontier.delete(u); continue; } if (canUse(u) && pop[u] <= hi3) cands.push(u); }
-          if (!cands.length) return false;
+          if (!cands.length) { exactWhy = "no border blocks left (" + lo3 + " to go)"; return false; }
           if (lo3 > BIG) {
             // big steps: the biggest block that leaves room to finish exactly
             cands.sort((a, b) => pop[b] - pop[a]);
             let moved = false;
             for (const u of cands) { if (pop[u] > lo3 - 50 && pop[u] > 0) continue; const before = log.length; if (take(u)) { growAll(before); moved = true; break; } }
             if (!moved) { for (const u of cands) { const before = log.length; if (take(u)) { growAll(before); moved = true; break; } } }
-            if (!moved) return false;
+            if (!moved) { exactWhy = "big steps: no block could move (" + lo3 + " to go, " + cands.length + " candidates)"; return false; }
             continue;
           }
           // finish: fewest blocks whose people add up to something in [lo3, hi3]
@@ -1164,16 +1202,27 @@
             const used = new Set();
             for (let x = goal; x > 0; x = from[x]) { const i = via[x]; if (i < 0 || used.has(i)) { pick.length = 0; break; } used.add(i); pick.push(items[i]); }
             let all = pick.length > 0;
-            for (const u of pick) { const before = log.length; if (!take(u)) { all = false; break; } growAll(before); }
-            if (all) continue; // re-check the range (an orphan may have come along)
+            const logBefore = log.length;
+            for (const u of pick) {
+              const before = log.length, p0 = dPop[A];
+              if (!take(u)) { all = false; break; }
+              growAll(before);
+              // blocks stranded behind it came along: recount before moving more
+              if (Math.abs(dPop[A] - p0) !== pop[u]) break;
+            }
+            if (all || log.length > logBefore) continue; // something moved: recount first
           }
+          // trade a pair: one block across, a slightly smaller one back, so the difference
+          // is exactly what's left
+          { const p0 = dPop[A]; if (tradePair(G, R, lo3, hi3, frontier, log)) { if (exactTrace) exactTrace.push(["trade", lo3, hi3, dPop[A] - p0]); continue; } }
           // no exact combination (or a block couldn't move): expose the next row by
           // moving one more block that still fits, emptiest-first, and try again
           cands.sort((a, b) => pop[a] - pop[b]);
           let moved = false;
           for (const u of cands) { if (pop[u] > hi3) break; const before = log.length; if (take(u)) { growAll(before); moved = true; break; } }
-          if (!moved) return false;
+          if (!moved) { exactWhy = "finish: no exact sum and no block to expose (" + lo3 + "-" + hi3 + " to go)"; return false; }
         }
+        exactWhy = "too many rounds";
         return false;
       }
       // one step of the tree balancing; false when every link is done
@@ -1978,6 +2027,7 @@
         init,
         get stage() { return stage; },
         get phase() { return stage === "block" && eng.phase === "done" ? "done" : current().phase; },
+        get _engines() { return { coarse, eng }; },
         useCoarse,
         run(ms) { const done = current().run(ms); if (done) advance(); return this.phase === "done"; },
         finishNow() { current().finishNow(); if (current().phase === "done") advance(); },
