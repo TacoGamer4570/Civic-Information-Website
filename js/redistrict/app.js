@@ -208,11 +208,16 @@
     const m = mode();
     el.targetField.hidden = m !== "target";
     el.curveField.hidden = m !== "proportional";
-    el.marginField.hidden = m === "neutral" || m === "proportional" || m === "liftD" || m === "liftR";
+    el.marginField.hidden = m === "neutral" || m === "proportional";
+    const lift = m === "liftD" || m === "liftR";
     if (m === "competitive") {
       el.marginLabel.textContent = "Toss-up range";
       el.marginHint.textContent = "A district counts as competitive if the 2024 margin is within this many points.";
       if (!el.margin.dataset.compTouched) el.margin.value = 5;
+    } else if (lift) {
+      el.marginLabel.textContent = "Safe-seat floor";
+      el.marginHint.textContent = "0 = most wins of any size. Above 0: first as many seats as possible won by at least this many points (2024 presidential); then, with that many locked, the weakest of them is made as strong as it can be, never dropping below the floor.";
+      if (!el.margin.dataset.touched) el.margin.value = 0;
     } else {
       const gerry = m === "maxD" || m === "maxR";
       el.marginLabel.textContent = gerry ? "Safe-seat floor" : "Safe-seat margin";
@@ -372,7 +377,7 @@
     let s;
     if (m === "maxD") s = r.seats.safeD + " Democratic seats" + (mg ? " (won by " + mg + "+)" : "");
     else if (m === "maxR") s = r.seats.safeR + " Republican seats" + (mg ? " (won by " + mg + "+)" : "");
-    else if ((m === "liftD" || m === "liftR") && r.gerry) s = r.gerry.wins + (m === "liftD" ? " Democratic" : " Republican") + " wins, weakest " + (m === "liftD" ? "D+" : "R+") + (r.gerry.wins ? r.gerry.margins[r.gerry.wins - 1] : 0).toFixed(1);
+    else if ((m === "liftD" || m === "liftR") && r.gerry) s = r.gerry.wins + (m === "liftD" ? " Democratic" : " Republican") + (r.gerry.floor > 0 ? " seats won by " + r.gerry.floor + "+" : " wins") + ", weakest " + (m === "liftD" ? "D+" : "R+") + (r.gerry.wins ? r.gerry.margins[r.gerry.wins - 1] : 0).toFixed(1);
     else if (m === "competitive") s = r.seats.comp + " competitive seats";
     else s = r.seats.winD + " D – " + (k - r.seats.winD) + " R";
     if (m === "proportional") s += ", " + curveGap(r).toFixed(1) + " seats off the 1-for-1 line";
@@ -578,7 +583,7 @@
     const tiles = [];
     tiles.push(tile("Seats", '<span class="party-d-ink">' + fmt(dWins) + " D</span> – <span class=\"party-r-ink\">" + fmt(rWins) + " R</span>",
       escapeHtml(goal.text || "") + (!r.gerry && S.opts.margin > 0 && S.opts.mode !== "neutral" && S.opts.mode !== "competitive" && S.opts.mode !== "proportional" ? "<br>Safe (" + S.opts.margin + "+ pts): " + r.seats.safeD + " D, " + r.seats.safeR + " R" : ""), goalCls));
-    if (r.gerry && r.gerry.lift) tiles.push(tile("Gerrymander result", gerryBars(r), "Wins were maximized first; then, with every win locked, the weakest win was made stronger again and again until it couldn't go further.", "rd-tile-wide"));
+    if (r.gerry && r.gerry.lift) tiles.push(tile("Gerrymander result", gerryBars(r), (r.gerry.floor > 0 ? "Seats won by " + r.gerry.floor + "+ were maximized first; then, with that many locked, the weakest of them" : "Wins were maximized first; then, with every win locked, the weakest win") + " was made stronger again and again until it couldn't go further.", "rd-tile-wide"));
     else if (r.gerry) tiles.push(tile("Gerrymander result", gerryBars(r), "Safe seats were maximized first, then wins under the floor; then every other district, best first, was pushed as close to the floor as it would go without giving up a seat. Safe seats could shed surplus votes to help, but never below the floor.", "rd-tile-wide"));
     tiles.push(tile("Vote vs. seats", pct(r.stateShare) + " → " + pct(dWins / k, 0), "Harris share of the two-party vote, and of seats"));
     if (c) {
@@ -623,7 +628,7 @@
     if (g.lift) {
       const weakest = g.wins ? g.margins[g.wins - 1] : 0, rest = g.margins.slice(g.wins);
       const chips = rest.slice(0, 60).map((m) => '<span class="rd-chip">' + fmtM(m) + "</span>").join("");
-      return '<div class="rd-tiers"><div class="rd-tier"><span>Wins</span><strong>' + fmt(g.wins) + '</strong></div><div class="rd-tier"><span>Weakest win</span><strong>' + (g.wins ? fmtM(weakest) : "–") + "</strong></div></div>" +
+      return '<div class="rd-tiers"><div class="rd-tier"><span>' + (g.floor > 0 ? "Won by " + g.floor + "+" : "Wins") + "</span><strong>" + fmt(g.wins) + '</strong></div><div class="rd-tier"><span>Weakest win</span><strong>' + (g.wins ? fmtM(weakest) : "–") + "</strong></div></div>" +
         (rest.length ? '<div class="rd-chips"><span class="rd-chips-l">Other districts:</span>' + chips + "</div>" : "");
     }
     const boxes = ['<div class="rd-tier"><span>Won by ' + g.floor + "+</span><strong>" + fmt(g.safe) + "</strong></div>"];
@@ -815,7 +820,7 @@
       settings.seatsVotesLine = o.curve === "whole" ? "whole line equally" : o.curve === "range" ? "evenly within ±20 margin points (national-adjusted)" : "weighted around the 2024 vote";
       if (o.curve === "range") { const w = rangeWindow(r.stateShare); settings.seatsVotesRange = { center: marginLabel(w.center), from: marginLabel(w.lo), to: marginLabel(w.hi), centerHarrisShare: round(w.center, 4), fromHarrisShare: round(w.lo, 4), toHarrisShare: round(w.hi, 4) }; }
     }
-    if (m === "maxD" || m === "maxR") settings.safeSeatFloorPoints = o.margin;
+    if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
     if (m === "liftD" || m === "liftR") settings.weakestWinMarginPoints = r.gerry && r.gerry.wins ? round(r.gerry.margins[r.gerry.wins - 1], 2) : null;
     else if (m === "target") settings.safeSeatMarginPoints = o.margin;
     if (m === "competitive") settings.tossUpRangePoints = o.band;

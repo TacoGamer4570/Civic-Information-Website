@@ -224,8 +224,9 @@
       const isLift = mode === "liftD" || mode === "liftR";
       const isMax = mode === "maxD" || mode === "maxR" || isLift;
       const favorR = mode === "maxR" || mode === "liftR";
-      const floorPts = isLift ? 0 : opts.margin || 0;
-      const tierMargins = isMax ? (floorPts > 0 ? [floorPts, 0] : [0]) : [];
+      // (with a safe-seat floor, "wins" are seats won by at least the floor)
+      const floorPts = opts.margin || 0;
+      const tierMargins = isLift ? [floorPts] : isMax ? (floorPts > 0 ? [floorPts, 0] : [0]) : [];
       const thFloor = 0.5 + floorPts / 200 + (floorPts === 0 ? 1e-9 : 0);
       const posLock = new Float64Array(k).fill(-Infinity), lockBuf = new Float64Array(k);
       const posOn = isMax && k <= 400;
@@ -1518,9 +1519,10 @@
         if (!isMax) return { safeD: cntSafeD, safeR: cntSafeR, comp: cntComp };
         const b = partySorted(new Float64Array(k)), pos = new Float64Array(k).fill(-Infinity);
         if (isLift) {
-          // every win stays a win, and the weakest can't drop more than half a point below its level
+          // every one stays at or above the floor (a win, with no floor), and the
+          // weakest can't drop more than half a point below its level
           const w = cntTier[0];
-          const bar = w > 0 ? Math.max(0.5 + 1e-9, b[w - 1] - 0.0025) : -Infinity;
+          const bar = w > 0 ? Math.max(thFloor, b[w - 1] - 0.0025) : -Infinity;
           for (let q = 0; q < w; q++) pos[q] = bar;
           return { tiers: Array.from(cntTier), pos };
         }
@@ -1809,7 +1811,7 @@
         const margin = h > 0 ? " by " + (h * 200).toFixed(0) + "+ points" : "";
         if (isLift) {
           const w = cntTier[0];
-          goal = { achieved: w > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + " wins found: " + w + " of " + k + "; then the weakest of them was made as strong as it would go without giving up a seat." };
+          goal = { achieved: w > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + (floorPts > 0 ? " seats won by " + floorPts + "+ found: " : " wins found: ") + w + " of " + k + "; then the weakest of them was made as strong as it would go without giving up a seat." };
           // lock what the lift reached (the search's own lock only kept the win count,
           // so shaping could wear the weakest win back down)
           lock = currentLock();
@@ -1928,7 +1930,7 @@
         }
         if (isMax) {
           const party = favorR ? "Republican" : "Democratic", need = Math.min(k, maxTarget);
-          if (liftOn) return { achieved: false, text: "Locked " + liftW + " " + party + " wins; lifting the weakest (now " + (favorR ? "R+" : "D+") + (200 * liftBest - 100).toFixed(1) + ")" };
+          if (liftOn) return { achieved: false, text: "Locked " + liftW + " " + party + (floorPts > 0 ? " seats won by " + floorPts + "+" : " wins") + "; lifting the weakest (now " + (favorR ? "R+" : "D+") + (200 * liftBest - 100).toFixed(1) + ")" };
           if (posIdx >= 0) return { achieved: false, text: "Locked " + cntTier[0] + " safe seats and " + cntTier[nTier - 1] + " wins; now pushing the #" + (posIdx + 1) + " district toward the floor" };
           if (tierIdx === 0) return { achieved: false, text: "Trying for " + need + " " + party + " seats" + (floorPts > 0 ? " won by " + floorPts + "+" : "") };
           return { achieved: false, text: "Locked " + cntTier[0] + " safe seats; now trying for " + need + " " + party + " wins" };
