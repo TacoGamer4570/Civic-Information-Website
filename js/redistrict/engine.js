@@ -1776,6 +1776,9 @@
         if (isLift) {
           const w = cntTier[0];
           goal = { achieved: w > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + " wins found: " + w + " of " + k + "; then the weakest of them was made as strong as it would go without giving up a seat." };
+          // lock what the lift reached (the search's own lock only kept the win count,
+          // so shaping could wear the weakest win back down)
+          lock = currentLock();
         } else if (isMax) { posIdx = -1; goal = { achieved: cntTier[0] > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + " seats found: " + cntTier[0] + " of " + k + (margin ? " won" + margin : "") + "." + gerryText() }; }
         else if (mode === "competitive") goal = { achieved: true, text: cntComp + " of " + k + " districts within " + (band * 200).toFixed(0) + " points" };
         else if (isProp) goal = { achieved: true, text: "Seats–votes curve pulled as close to the 1-for-1 line as the map allows (" + needD + " D / " + needR + " R would be an exact split)." };
