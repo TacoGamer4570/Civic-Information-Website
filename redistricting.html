@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=20261128d">
-  <link rel="stylesheet" href="css/redistrict.css?v=20261128d">
+  <link rel="stylesheet" href="css/styles.css?v=20261128e">
+  <link rel="stylesheet" href="css/redistrict.css?v=20261128e">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -94,8 +94,8 @@
             <label class="rd-goal"><input type="radio" name="mode" value="target"><span><strong>Exact seat split</strong><small>You choose how many seats each party wins.</small></span></label>
             <label class="rd-goal"><input type="radio" name="mode" value="maxD"><span><strong>Gerrymander for Democrats</strong><small>As many Democratic seats as possible.</small></span></label>
             <label class="rd-goal"><input type="radio" name="mode" value="maxR"><span><strong>Gerrymander for Republicans</strong><small>As many Republican seats as possible.</small></span></label>
-            <label class="rd-goal"><input type="radio" name="mode" value="liftD"><span><strong>Most Democratic wins, then shore up</strong><small>Most Democratic wins first; then the weakest Democratic win keeps being made stronger, never losing a seat.</small></span></label>
-            <label class="rd-goal"><input type="radio" name="mode" value="liftR"><span><strong>Most Republican wins, then shore up</strong><small>Most Republican wins first; then the weakest Republican win keeps being made stronger, never losing a seat.</small></span></label>
+            <label class="rd-goal"><input type="radio" name="mode" value="liftD"><span><strong>Most Democratic wins, then shore up</strong><small>Most Democratic wins first; then the weakest is lifted as far as it goes, then the next weakest, and so on, never losing a seat.</small></span></label>
+            <label class="rd-goal"><input type="radio" name="mode" value="liftR"><span><strong>Most Republican wins, then shore up</strong><small>Most Republican wins first; then the weakest is lifted as far as it goes, then the next weakest, and so on, never losing a seat.</small></span></label>
             <label class="rd-goal"><input type="radio" name="mode" value="competitive"><span><strong>Competitive</strong><small>As many toss-up districts as possible.</small></span></label>
           </div>
         </fieldset>
@@ -311,7 +311,7 @@
       <p>Last, every district is checked with a graph search: on each land mass it must be a single piece connected over land, so no part of a district can be stranded inside another one and reached only across water. The same rule is enforced on every move along the way.</p>
 
       <h3>Most wins, then shore up</h3>
-      <p>The "Most Democratic/Republican wins, then shore up" goals first find the most wins they can for that party (any margin counts, or, with a safe-seat floor such as D+5, the most seats won by at least the floor). With that many locked, the weakest of them is made stronger again and again (never below the floor): every win must clear a bar, and each time they all do, the bar goes up half a point. It stops when the weakest win can't be lifted any further without giving up a seat. Shaping and block refinement afterwards keep every win and let the weakest slip by at most half a point.</p>
+      <p>The "Most Democratic/Republican wins, then shore up" goals first find the most wins they can for that party (any margin counts, or, with a safe-seat floor such as D+5, the most seats won by at least the floor). With that many locked, it lifts them one at a time from the bottom: first the weakest is made as strong as it will go, and its level is locked; then the next weakest is lifted as far as it will go without lowering the first; then the third without lowering either of those; and so on up. Nothing ever drops below the floor and no seat is given up. While population is balanced the margins can give a little; shaping and smoothing then keep each one within half a point of its level.</p>
 
       <h3>Counties: "Required"</h3>
       <p>With <strong>Keep counties whole: Required</strong> the map splits as few counties as it can, then only edits districts with whole counties:</p>
@@ -339,8 +339,8 @@
     </div>
   </dialog>
 
-  <script src="js/redistrict/engine.js?v=20261128d"></script>
-  <script src="js/redistrict/map.js?v=20261128d"></script>
-  <script src="js/redistrict/app.js?v=20261128d"></script>
+  <script src="js/redistrict/engine.js?v=20261128e"></script>
+  <script src="js/redistrict/map.js?v=20261128e"></script>
+  <script src="js/redistrict/app.js?v=20261128e"></script>
 </body>
 </html>

@@ -216,7 +216,7 @@
       if (!el.margin.dataset.compTouched) el.margin.value = 5;
     } else if (lift) {
       el.marginLabel.textContent = "Safe-seat floor";
-      el.marginHint.textContent = "0 = most wins of any size. Above 0: first as many seats as possible won by at least this many points (2024 presidential); then, with that many locked, the weakest of them is made as strong as it can be, never dropping below the floor.";
+      el.marginHint.textContent = "0 = most wins of any size. Above 0: first as many seats as possible won by at least this many points (2024 presidential); then, with that many locked, the weakest of them is made as strong as it can be, then the next weakest without lowering it, and so on, never dropping below the floor.";
       if (!el.margin.dataset.touched) el.margin.value = 0;
     } else {
       const gerry = m === "maxD" || m === "maxR";
@@ -583,7 +583,7 @@
     const tiles = [];
     tiles.push(tile("Seats", '<span class="party-d-ink">' + fmt(dWins) + " D</span> – <span class=\"party-r-ink\">" + fmt(rWins) + " R</span>",
       escapeHtml(goal.text || "") + (!r.gerry && S.opts.margin > 0 && S.opts.mode !== "neutral" && S.opts.mode !== "competitive" && S.opts.mode !== "proportional" ? "<br>Safe (" + S.opts.margin + "+ pts): " + r.seats.safeD + " D, " + r.seats.safeR + " R" : ""), goalCls));
-    if (r.gerry && r.gerry.lift) tiles.push(tile("Gerrymander result", gerryBars(r), (r.gerry.floor > 0 ? "Seats won by " + r.gerry.floor + "+ were maximized first; then, with that many locked, the weakest of them" : "Wins were maximized first; then, with every win locked, the weakest win") + " was made stronger again and again until it couldn't go further.", "rd-tile-wide"));
+    if (r.gerry && r.gerry.lift) tiles.push(tile("Gerrymander result", gerryBars(r), (r.gerry.floor > 0 ? "Seats won by " + r.gerry.floor + "+ were maximized first; then, with that many locked, the weakest of them" : "Wins were maximized first; then, with every win locked, the weakest win") + " was made as strong as it would go; then the next weakest, without lowering the first; and so on up.", "rd-tile-wide"));
     else if (r.gerry) tiles.push(tile("Gerrymander result", gerryBars(r), "Safe seats were maximized first, then wins under the floor; then every other district, best first, was pushed as close to the floor as it would go without giving up a seat. Safe seats could shed surplus votes to help, but never below the floor.", "rd-tile-wide"));
     tiles.push(tile("Vote vs. seats", pct(r.stateShare) + " → " + pct(dWins / k, 0), "Harris share of the two-party vote, and of seats"));
     if (c) {
