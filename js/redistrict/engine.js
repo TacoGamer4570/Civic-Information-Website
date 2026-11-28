@@ -1463,6 +1463,7 @@
           // exact target with a goal search still to come: balance only as far as the
           // search works (it loosens to +/-0.1% anyway); the later phases make it exact
           setTol(exactPop && phases.indexOf("search") > phaseIdx ? Math.max(baseTol, SEARCH_TOL_EXACT) : baseTol);
+          breathe();
           if (strictPop && !countyTreeOn && worstDev() > tol) exactBalance();
           wPart = 0; wComp = compact ? 0.1 : 0; wCty = wCounty * 0.05; T0 = tune.balanceT0; T1 = tune.balanceT1; recomProb = tune.balanceRecom;
           phaseBudget = Math.max(20000, searchBudget, 3 * n, 2000 * k);
@@ -1474,11 +1475,13 @@
           if (isMax) { tierIdx = 0; posIdx = -1; tierLock.fill(-1); posLock.fill(-Infinity); lock = { tiers: tierLock, pos: posLock }; }
         } else if (p === "polish") {
           setTol(baseTol);
+          relock();
           wPart = fairOn ? tune.polishFair : 0; wComp = 1; wCty = wCounty;
           T0 = tune.polishT0; T1 = tune.polishT1; phaseBudget = polishBudget; recomProb = tune.polishRecom;
           if ((!lock || (fairOn && lock.fair == null)) && mode !== "neutral") lock = currentLock();
         } else if (p === "final") {
           setTol(baseTol);
+          breathe();
           if (countyLockOn && !countyTreeOn) tidySplits();
           if (strictPop && !countyTreeOn && worstDev() > tol) exactBalance();
           wPart = fairOn ? tune.polishFair : 0; wComp = compact ? 1 : 0; wCty = wCounty;
@@ -1671,8 +1674,14 @@
       // tolerance: moving an empty block, or swapping a protruding block for one that
       // dents in from the other side.
       let finalRetried = false;
+      // Gerrymander locks breathe while population is balanced: only the win counts
+      // are kept, so blocks can move freely enough to even out population. Once
+      // balanced (and for shaping), the margins are locked again at their new level.
+      function breathe() { if (lock && lock.tiers && lock.pos) lock = { tiers: lock.tiers, pos: null }; }
+      function relock() { if (isMax && lock && lock.tiers && !lock.pos) lock = currentLock(); }
       function finishOrSmooth() {
         if (!compact || !strictPop || !popOk()) { phase = "done"; return; }
+        relock();
         phase = "smooth"; phaseStep = 0; phaseBudget = Math.max(20000, 2 * n);
         wComp = 1; wPop = 1e6; softPop = true; recomProb = 0; T0 = T1 = T = 1e-6;
         recomputePen(); partE = partisanE(); curE = energy();
@@ -1689,8 +1698,15 @@
       // false = don't keep going: inside a pipeline (restartOnStuck) the run finishes
       // normally, and if the finished map is outside the tolerance the pipeline starts
       // over from a new map
+      let softRelax = 0;
       function keepBalancing() {
-        if (opts.restartOnStuck) return false;
+        if (opts.restartOnStuck) {
+          // a locked result (lifted margin, gerrymander levels, curve) may be what's
+          // stopping the balancing: loosen it a little, up to 4 times, before giving up
+          // on this map. Seat counts are never loosened.
+          if (lock && softRelax < 4 && loosenLock()) { softRelax++; phaseStep = 0; return true; }
+          return false;
+        }
         stuckRounds++;
         phaseStep = 0;
         // let tiny population fixes win over shape while it's stuck
@@ -1702,6 +1718,24 @@
           const msg = "Population couldn't be evened out with the counties already split, so " + extraSplits + " more county piece" + (extraSplits === 1 ? " was" : "s were") + " allowed.";
           if (i >= 0) notes[i] = msg; else notes.push(msg);
         }
+      }
+      // half a point of margin per step; true if anything could be loosened
+      function loosenLock() {
+        let any = false;
+        if (lock.pos) for (let q = 0; q < k; q++) {
+          const v = lock.pos[q];
+          if (!Number.isFinite(v)) continue;
+          if (isLift) { const nv = Math.max(0.5 + 1e-9, v - 0.0025); if (nv < v) { lock.pos[q] = nv; any = true; } }
+          else if (v < thFloor) { lock.pos[q] = v - 0.0025; any = true; }
+        }
+        if (lock.fair != null) { lock.fair += 0.5; any = true; }
+        if (any) {
+          const msg = isLift ? "The weakest win was allowed to slip " + (softRelax + 1) * 0.5 + " more point" + (softRelax ? "s" : "") + " so population could be balanced."
+            : "The locked result was loosened slightly (" + (softRelax + 1) + "x) so population could be balanced.";
+          const i = notes.findIndex((x) => x.startsWith("The weakest win was allowed") || x.startsWith("The locked result was loosened"));
+          if (i >= 0) notes[i] = msg; else notes.push(msg);
+        }
+        return any;
       }
       function relaxLock() {
         if (stuckRounds >= 5) {
