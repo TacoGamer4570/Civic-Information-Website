@@ -217,8 +217,14 @@
       //  3. one district at a time, best first: push it as close to the floor as it
       //     will go, then lock its level and move to the next. Locks mean no seat is
       //     ever given back.
-      const isMax = mode === "maxD" || mode === "maxR";
-      const floorPts = opts.margin || 0;
+      // "Most wins, then lift the weakest" (liftD / liftR): first the same win-count
+      // search as a gerrymander with no floor; then, with that many wins locked, the
+      // weakest win is made stronger again and again (all wins must reach a rising
+      // bar; each time they all do, the bar goes up), never giving up a seat.
+      const isLift = mode === "liftD" || mode === "liftR";
+      const isMax = mode === "maxD" || mode === "maxR" || isLift;
+      const favorR = mode === "maxR" || mode === "liftR";
+      const floorPts = isLift ? 0 : opts.margin || 0;
       const tierMargins = isMax ? (floorPts > 0 ? [floorPts, 0] : [0]) : [];
       const thFloor = 0.5 + floorPts / 200 + (floorPts === 0 ? 1e-9 : 0);
       const posLock = new Float64Array(k).fill(-Infinity), lockBuf = new Float64Array(k);
@@ -231,7 +237,10 @@
       const nTier = tierTh.length;
       const cntTier = new Int32Array(nTier), dTier = new Uint8Array(k), tierLock = new Int32Array(nTier).fill(-1);
       let tierIdx = 0;
-      function pshare(s) { return mode === "maxR" ? 1 - s : s; }
+      function pshare(s) { return favorR ? 1 - s : s; }
+      // lift stage state: the bar every win must clear, and the best map so far
+      const LIFT_STEP = 0.0025; // half a point of margin per raise
+      let liftOn = false, liftW = 0, liftBar = 0, liftBest = 0, liftSteps = 0, liftBestAssign = null;
       function tierBits(s) { const p = pshare(s); let b = 0; for (let j = 0; j < nTier; j++) if (p >= tierTh[j]) b |= 1 << j; return b; }
       function addTier(b, sgn) { for (let j = 0; j < nTier; j++) if (b & (1 << j)) cntTier[j] += sgn; }
 
@@ -394,6 +403,13 @@
         if (mode === "competitive") {
           let e = 0;
           for (let d = 0; d < k; d++) { const x = Math.abs(2 * shares[d] - 1) - 2 * band; if (x > 0) e += x; }
+          return e * 100;
+        }
+        if (liftOn) {
+          // every one of the liftW wins should clear the bar
+          const b = partySorted(sortBuf);
+          let e = 0;
+          for (let i = 0; i < liftW; i++) if (b[i] < liftBar) e += liftBar - b[i];
           return e * 100;
         }
         if (isMax && posIdx >= 0) {
@@ -1473,7 +1489,7 @@
         partE = partisanE();
         curE = energy();
         T = T0;
-        if (p === "search" && (mode === "maxD" || mode === "maxR")) startNextTarget(true);
+        if (p === "search" && isMax) startNextTarget(true);
         if (p === "search" && isProp) startFair();
         if (p === "polish") snapshotBest();
       }
@@ -1498,6 +1514,13 @@
         if (isProp) return { safeD: 0, safeR: 0, comp: 0, fair: fairOn ? curFair + FAIR_SLACK : null };
         if (!isMax) return { safeD: cntSafeD, safeR: cntSafeR, comp: cntComp };
         const b = partySorted(new Float64Array(k)), pos = new Float64Array(k).fill(-Infinity);
+        if (isLift) {
+          // every win stays a win, and the weakest can't drop more than half a point below its level
+          const w = cntTier[0];
+          const bar = w > 0 ? Math.max(0.5 + 1e-9, b[w - 1] - 0.0025) : -Infinity;
+          for (let q = 0; q < w; q++) pos[q] = bar;
+          return { tiers: Array.from(cntTier), pos };
+        }
         for (let q = 0; q < cntTier[0]; q++) pos[q] = thFloor; // safe seats: anywhere at or above the floor
         if (posOn) for (let q = cntTier[0]; q < k; q++) pos[q] = Math.min(b[q], thFloor) - LOCK_SLACK;
         return { tiers: Array.from(cntTier), pos };
@@ -1510,7 +1533,7 @@
           bestAchievedAssign.set(assign);
         }
         maxTarget = first ? cntTier[tierIdx] + 1 : maxTarget + 1;
-        if (mode === "maxD") { needD = Math.min(k, maxTarget); needR = 0; } else { needR = Math.min(k, maxTarget); needD = 0; }
+        if (!favorR) { needD = Math.min(k, maxTarget); needR = 0; } else { needR = Math.min(k, maxTarget); needD = 0; }
         targetSteps = 0; phaseStep = 0;
         partE = partisanE();
         curE = energy();
@@ -1566,6 +1589,20 @@
           }
         } else if (phase === "search") {
           searchTotal++;
+          if (liftOn) {
+            liftSteps++;
+            if (partE === 0) {
+              // every win cleared the bar: keep this map, raise the bar
+              liftBest = liftBar; liftBestAssign.set(assign);
+              liftBar += LIFT_STEP; liftSteps = 0;
+              partE = partisanE(); curE = energy();
+            } else if (liftSteps >= Math.max(2000, Math.round(searchBudget / 4))) {
+              restore(liftBestAssign);
+              liftOn = false;
+              finishSearch(true);
+            }
+            return;
+          }
           if (isMax && posIdx >= 0) {
             posSteps++;
             const v = thFloor - partE / 100;
@@ -1590,7 +1627,7 @@
               T = T0 * 0.5;
             } else if (targetSteps >= patience || searchTotal >= phaseBudget * (4 + 2 * nTier)) {
               restore(bestAchievedAssign);
-              if (searchTotal >= phaseBudget * (4 + 2 * nTier)) { for (let j = tierIdx; j < nTier; j++) tierLock[j] = cntTier[j]; finishSearch(true); return; }
+              if (searchTotal >= phaseBudget * (4 + 2 * nTier)) { for (let j = tierIdx; j < nTier; j++) tierLock[j] = cntTier[j]; if (isLift) { startLift(); return; } finishSearch(true); return; }
               nextTier();
             }
             return;
@@ -1695,12 +1732,26 @@
         tierIdx++;
         if (tierIdx < nTier) { startNextTarget(true); return; }
         tierIdx = nTier - 1;
+        if (isLift) { startLift(); return; }
         posIdx = cntTier[0]; // first district below the floor
         // Safe seats are floored, not frozen: while squeezing, each may give up votes
         // (to help the districts below) as long as it stays at or above the floor.
         for (let q = 0; q < posIdx; q++) posLock[q] = thFloor;
         if (!posOn || posIdx >= k) { posIdx = -1; finishSearch(true); return; }
         startPosition();
+      }
+      function startLift() {
+        liftW = cntTier[0];
+        if (liftW === 0) { finishSearch(true); return; }
+        liftOn = true;
+        const b = partySorted(new Float64Array(k));
+        liftBest = b[liftW - 1];
+        liftBar = liftBest + LIFT_STEP;
+        if (!liftBestAssign) liftBestAssign = new Int32Array(n);
+        liftBestAssign.set(assign);
+        liftSteps = 0; phaseStep = 0;
+        partE = partisanE(); curE = energy();
+        T = T0 * 0.5;
       }
       function startPosition() {
         posSteps = 0; phaseStep = 0;
@@ -1722,7 +1773,10 @@
       }
       function finishSearch(achieved) {
         const margin = h > 0 ? " by " + (h * 200).toFixed(0) + "+ points" : "";
-        if (isMax) { posIdx = -1; goal = { achieved: cntTier[0] > 0, text: "Most " + (mode === "maxD" ? "Democratic" : "Republican") + " seats found: " + cntTier[0] + " of " + k + (margin ? " won" + margin : "") + "." + gerryText() }; }
+        if (isLift) {
+          const w = cntTier[0];
+          goal = { achieved: w > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + " wins found: " + w + " of " + k + "; then the weakest of them was made as strong as it would go without giving up a seat." };
+        } else if (isMax) { posIdx = -1; goal = { achieved: cntTier[0] > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + " seats found: " + cntTier[0] + " of " + k + (margin ? " won" + margin : "") + "." + gerryText() }; }
         else if (mode === "competitive") goal = { achieved: true, text: cntComp + " of " + k + " districts within " + (band * 200).toFixed(0) + " points" };
         else if (isProp) goal = { achieved: true, text: "Seats–votes curve pulled as close to the 1-for-1 line as the map allows (" + needD + " D / " + needR + " R would be an exact split)." };
         else {
@@ -1806,7 +1860,7 @@
         return {
           phase, step: stepCount, k, ideal, tol, userTol, stateShare, unitName,
           seats: outcome(), districts, maxDev, minPop, maxPop, meanPP: ppSum / k,
-          gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins() } : null,
+          gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins(), lift: isLift } : null,
           efficiencyGap: (wastedD - wastedR) / votes, // >0 means Dem votes are wasted more (map favors R)
           meanMedian: median - mean,                  // <0 means map favors R
           minPP, belowMinPP: minPP > 0 ? districts.filter((x) => x.pp < minPP - 1e-9).length : 0,
@@ -1836,7 +1890,8 @@
           return { achieved: false, text: "Balancing population: largest district is " + off + (stuckRounds ? "; still going (round " + (stuckRounds + 1) + ")" : "") };
         }
         if (isMax) {
-          const party = mode === "maxD" ? "Democratic" : "Republican", need = Math.min(k, maxTarget);
+          const party = favorR ? "Republican" : "Democratic", need = Math.min(k, maxTarget);
+          if (liftOn) return { achieved: false, text: "Locked " + liftW + " " + party + " wins; lifting the weakest (now " + (favorR ? "R+" : "D+") + (200 * liftBest - 100).toFixed(1) + ")" };
           if (posIdx >= 0) return { achieved: false, text: "Locked " + cntTier[0] + " safe seats and " + cntTier[nTier - 1] + " wins; now pushing the #" + (posIdx + 1) + " district toward the floor" };
           if (tierIdx === 0) return { achieved: false, text: "Trying for " + need + " " + party + " seats" + (floorPts > 0 ? " won by " + floorPts + "+" : "") };
           return { achieved: false, text: "Locked " + cntTier[0] + " safe seats; now trying for " + need + " " + party + " wins" };
@@ -2434,7 +2489,9 @@
         const valid = r.contiguity && r.contiguity.ok && r.maxDev <= tol + 1e-9 ? 1 : 0;
         let primary = [0];
         // gerrymanders: safe seats, then wins, then each district's margin (capped at the floor), best first
-        if (r.gerry) primary = [r.gerry.safe, r.gerry.wins].concat(r.gerry.margins.slice(r.gerry.safe).map((m) => Math.min(m, r.gerry.floor)));
+        // most wins, then lift the weakest: wins, then the weakest win's margin
+        if (r.gerry && r.gerry.lift) primary = [r.gerry.wins, r.gerry.wins > 0 ? r.gerry.margins[r.gerry.wins - 1] : 0];
+        else if (r.gerry) primary = [r.gerry.safe, r.gerry.wins].concat(r.gerry.margins.slice(r.gerry.safe).map((m) => Math.min(m, r.gerry.floor)));
         else if (mode === "competitive") primary = [r.seats.comp];
         else if (mode === "target") primary = [-deficit(r)];
         // proportional: closeness to the 1-for-1 seats-votes line
