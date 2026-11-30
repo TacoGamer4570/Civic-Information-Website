@@ -71,7 +71,9 @@
       }
       // mass: which land mass (connected over land borders) each unit is on, if known
       const mass = d.mass ? Int32Array.from(d.mass) : null;
-      return { n, E, eu, ev, elen, econn, start, nbr, nlen, nconn, border, pop, dem, rep, area, county, nc, mass, countyLinks: d.countyLinks || null };
+      // adults by group, when the state has demographics: [all, White, Black, Hispanic, Asian]
+      const demo = d.vap ? [d.vap, d.vapW, d.vapB, d.vapH, d.vapA].map((x) => Float64Array.from(x)) : null;
+      return { n, E, eu, ev, elen, econn, start, nbr, nlen, nconn, border, pop, dem, rep, area, county, nc, mass, demo, countyLinks: d.countyLinks || null };
     }
 
     // Merge units into groups (e.g. blocks -> precincts). label[u] = group id (any ints >= 0).
@@ -88,6 +90,7 @@
       const m = remap.size;
       const pop = new Float64Array(m), dem = new Float64Array(m), rep = new Float64Array(m), area = new Float64Array(m), ext = new Float64Array(m);
       const county = new Int32Array(m), bestPop = new Float64Array(m).fill(-1), gmass = g.mass ? new Int32Array(m) : null;
+      const gdemo = g.demo ? g.demo.map(() => new Float64Array(m)) : null;
       for (let u = 0; u < n; u++) {
         const a = groupOf[u];
         pop[a] += g.pop[u]; dem[a] += g.dem[u]; rep[a] += g.rep[u]; area[a] += g.area[u];
@@ -96,6 +99,7 @@
         ext[a] += inner;
         if (g.pop[u] > bestPop[a]) { bestPop[a] = g.pop[u]; county[a] = g.county[u]; }
         if (gmass) gmass[a] = g.mass[u];
+        if (gdemo) for (let j = 0; j < 5; j++) gdemo[j][a] += g.demo[j][u];
       }
       const shared = new Map();
       for (let i = 0; i < g.E; i++) {
@@ -109,7 +113,8 @@
       const eu = new Int32Array(shared.size), ev = new Int32Array(shared.size), elen = new Float64Array(shared.size), econn = new Uint8Array(shared.size);
       let i = 0;
       for (const [key, o] of shared) { eu[i] = Math.floor(key / m); ev[i] = key % m; elen[i] = o.L; econn[i] = o.c; i++; }
-      return { graph: buildGraph({ n: m, pop, dem, rep, area, ext, county, eu, ev, elen, econn, mass: gmass }), groupOf };
+      const dd = gdemo ? { vap: gdemo[0], vapW: gdemo[1], vapB: gdemo[2], vapH: gdemo[3], vapA: gdemo[4] } : {};
+      return { graph: buildGraph(Object.assign({ n: m, pop, dem, rep, area, ext, county, eu, ev, elen, econn, mass: gmass }, dd)), groupOf };
     }
 
     // a land border beats a water link, which beats a shape-only border
@@ -176,6 +181,55 @@
       // Only "skip phase" / stop (forceSkip) can end it early. The precinct stage of
       // a pipeline turns it off: whole precincts often can't get that close, and the
       // block stage finishes the job.
+      // Minimum majority districts (opts.minMajority = { W, B, H, A }): at least that
+      // many districts where the group is over 50% of adults (voting-age population).
+      // Met first in the goal search (a step that only works toward them), then locked:
+      // later steps may never drop below the counts reached.
+      const GROUPS = ["W", "B", "H", "A"];
+      const demoG = g.demo;
+      const demoMin = GROUPS.map((x) => Math.max(0, Math.min(k, (opts.minMajority && opts.minMajority[x]) | 0)));
+      const demoActive = !!demoG && demoMin.some((x) => x > 0);
+      const dV = new Float64Array(k), dG = GROUPS.map(() => new Float64Array(k));
+      let curDemo = 0, demoStage = false, demoLock = null, demoBest = Infinity, demoBestAssign = null, demoCap = Infinity;
+      function moveDemo(x, from, to) {
+        dV[from] -= demoG[0][x]; dV[to] += demoG[0][x];
+        for (let j = 0; j < 4; j++) { dG[j][from] -= demoG[j + 1][x]; dG[j][to] += demoG[j + 1][x]; }
+      }
+      // majority districts per group right now
+      function majorityCounts() {
+        const out = [0, 0, 0, 0];
+        for (let d = 0; d < k; d++) if (dV[d] > 0) for (let j = 0; j < 4; j++) if (dG[j][d] > 0.5 * dV[d]) out[j]++;
+        return out;
+      }
+      // how far from the minimums: for each group, its strongest `min` districts should
+      // be over 50% (a hair above, so a tie doesn't count); shortfall in points
+      const demoBuf = new Float64Array(k);
+      function demoEnergy() {
+        let e = 0;
+        for (let j = 0; j < 4; j++) {
+          const m = demoMin[j];
+          if (!m) continue;
+          for (let d = 0; d < k; d++) demoBuf[d] = dV[d] > 0 ? dG[j][d] / dV[d] : 0;
+          demoBuf.sort();
+          for (let i = k - m; i < k; i++) if (demoBuf[i] < 0.5005) e += 0.5005 - demoBuf[i];
+        }
+        return e * 100;
+      }
+      function demoLockOk() {
+        if (!demoLock) return true;
+        if (curDemo > demoCap) return false;
+        const c = majorityCounts();
+        for (let j = 0; j < 4; j++) if (c[j] < demoLock[j]) return false;
+        return true;
+      }
+      // lock what's reached (up to each minimum); if a minimum isn't met yet, also lock
+      // the progress toward it (the shortfall may not grow by more than half a point)
+      function lockDemo() {
+        const c = majorityCounts();
+        demoLock = c.map((x, j) => Math.min(x, demoMin[j]));
+        curDemo = demoEnergy();
+        demoCap = curDemo > 0 && !demoStage ? curDemo + 0.5 : Infinity; // (not while still pushing)
+      }
       const strictPop = opts.strictPop !== false;
       let forceSkip = false, stuckRounds = 0, lockDropped = false;
       // Required county mode: countyLock caps the county pieces (splits) at splitCap,
@@ -378,6 +432,10 @@
       function recomputeAll() {
         dPop.fill(0); dDem.fill(0); dRep.fill(0); dArea.fill(0); dPerim.fill(0); dCnt.fill(0); cd.fill(0); cPresent.fill(0);
         if (massOn) { dm.fill(0); for (let u = 0; u < n; u++) dm[mass[u] * k + assign[u]]++; }
+        if (demoActive) {
+          dV.fill(0); for (const a of dG) a.fill(0);
+          for (let u = 0; u < n; u++) { const d = assign[u]; dV[d] += demoG[0][u]; for (let j = 0; j < 4; j++) dG[j][d] += demoG[j + 1][u]; }
+        }
         for (let u = 0; u < n; u++) {
           const d = assign[u];
           dPop[d] += pop[u]; dDem[d] += dem[u]; dRep[d] += rep[u]; dArea[d] += area[u]; dCnt[d]++;
@@ -398,6 +456,7 @@
           if (nTier) { dTier[d] = tierBits(shares[d]); addTier(dTier[d], 1); }
         }
         if (fairOn) curFair = fairness();
+        if (demoActive) curDemo = demoEnergy();
         partE = partisanE();
       }
 
@@ -452,12 +511,13 @@
       // compact=false skips the compactness phase and drops compactness from every
       // score; districts must still be contiguous (every move checks that).
       const compact = opts.compact !== false && (opts.minPP == null || opts.minPP > 0);
-      const phases = (opts.phases || (mode === "neutral" ? ["polish", "final"] : ["search", "polish", "final"]))
+      const phases = (opts.phases || (mode === "neutral" && !demoActive ? ["polish", "final"] : ["search", "polish", "final"]))
         .filter((p) => compact || p !== "polish");
       let phaseIdx = -1;
 
       function lockOk() {
         if (countyLockOn && splits > splitCap) return false;
+        if (demoLock && !demoLockOk()) return false;
         if (!lock) return true;
         if (lock.tiers) {
           for (let j = 0; j < nTier; j++) if (lock.tiers[j] >= 0 && cntTier[j] < lock.tiers[j]) return false;
@@ -471,7 +531,7 @@
         return cntSafeD >= lock.safeD && cntSafeR >= lock.safeR && (lock.fair == null || curFair <= lock.fair);
       }
       // a district below the minimum counts 3x per point of shortfall, on top of the usual shape cost
-      function energy() { return wPart * partE + wComp * (compSum + 3 * floorSum) + wCty * splits + penSum; }
+      function energy() { return wPart * partE + wComp * (compSum + 3 * floorSum) + wCty * splits + penSum + (demoStage ? 2 * curStage : 0); }
 
       // ----- random cut edge -----
       function randomCutEdge() {
@@ -719,6 +779,7 @@
       }
       // county counts only; `splits` is restored separately
       function moveCountyRaw(x, from, to) {
+        if (demoActive) moveDemo(x, from, to);
         if (massOn) { dm[mass[x] * k + from]--; dm[mass[x] * k + to]++; }
         if (!countyOn) return;
         const c = county[x];
@@ -753,6 +814,7 @@
       }
       function setStats(d, p, de, r, a, per, c) { dPop[d] = p; dDem[d] = de; dRep[d] = r; dArea[d] = a; dPerim[d] = per; dCnt[d] = c; }
       function moveCounty(x, from, to) {
+        if (demoActive) moveDemo(x, from, to);
         if (massOn) { dm[mass[x] * k + from]--; dm[mass[x] * k + to]++; }
         if (!countyOn) return;
         const c = county[x];
@@ -762,7 +824,7 @@
       function save(A, B) {
         return [dPop[A], dDem[A], dRep[A], dArea[A], dPerim[A], dCnt[A], dPop[B], dDem[B], dRep[B], dArea[B], dPerim[B], dCnt[B],
           dInv[A], dPen[A], dCls[A], shares[A], dInv[B], dPen[B], dCls[B], shares[B], compSum, penSum, splits, partE,
-          cntSafeD, cntSafeR, cntComp, cntWinD, dTier[A], dTier[B], curFair].concat(Array.from(cntTier));
+          cntSafeD, cntSafeR, cntComp, cntWinD, dTier[A], dTier[B], curFair].concat(Array.from(cntTier), [curDemo]);
       }
       function restoreSaved(A, B, s) {
         dPop[A] = s[0]; dDem[A] = s[1]; dRep[A] = s[2]; dArea[A] = s[3]; dPerim[A] = s[4]; dCnt[A] = s[5];
@@ -774,11 +836,14 @@
         cntSafeD = s[24]; cntSafeR = s[25]; cntComp = s[26]; cntWinD = s[27];
         dTier[A] = s[28]; dTier[B] = s[29]; curFair = s[30];
         for (let j = 0; j < nTier; j++) cntTier[j] = s[31 + j];
+        curDemo = s[31 + nTier];
       }
       // stats of A and B already updated; decide, and roll back if rejected
       function tryAccept(A, B, saved) {
         refresh(A); refresh(B);
         if (fairOn) curFair = fairness();
+        if (demoStage || demoCap < Infinity) curDemo = demoEnergy();
+        if (demoStage) curStage = stageShortfall();
         if (wPart > 0) partE = partisanE();
         const newE = energy();
         if (lockOk() && (phase !== "smooth" || pairInTol(A, B)) && accept(newE - curE)) { curE = newE; return true; }
@@ -1395,6 +1460,8 @@
           if (!s2) { unmoveUnit(a, A, B, s1); continue; }
           proposals++;
           if (fairOn) curFair = fairness();
+          if (demoStage || demoCap < Infinity) curDemo = demoEnergy();
+          if (demoStage) curStage = stageShortfall();
           if (wPart > 0) partE = partisanE();
           const newE = energy();
           if (lockOk() && (!smooth || pairInTol(A, B)) && (newE <= curE || rand() < Math.exp(-(newE - curE) / T))) { accepted++; curE = newE; return true; }
@@ -1496,8 +1563,8 @@
         partE = partisanE();
         curE = energy();
         T = T0;
-        if (p === "search" && isMax) startNextTarget(true);
-        if (p === "search" && isProp) startFair();
+        if (p === "search" && demoActive && !demoLock && (curDemo = demoEnergy()) > 0) startDemoStage();
+        else if (p === "search") startGoalSearch();
         if (p === "polish") snapshotBest();
       }
       function nextPhase() {
@@ -1560,6 +1627,7 @@
         recomputeAll();
         if (countyLockOn) splitCap = Math.max(splits, opts.splitCap || 0);
         if (opts.lockFromStart && mode !== "neutral") lock = currentLock();
+        if ((opts.lockFromStart || opts.demoLockFromStart) && demoActive) lockDemo();
         if (mode === "neutral" && !opts.goal) goal = { achieved: true, text: compact ? "No partisan goal: equal-population, compact districts" : "No partisan goal: equal-population districts, shapes left as they fall" };
         if (worstDev() > userTol) enterPhase("balance");
         else nextPhase();
@@ -1595,6 +1663,13 @@
             nextPhase();
           }
         } else if (phase === "search") {
+          if (demoStage) {
+            // one district at a time: push the current target over 50%, lock it, next
+            if (curStage < stageBest - 1e-9) { stageBest = curStage; demoBestAssign.set(assign); }
+            if (curStage <= 0) { lockDemo(); if (!nextDemoTarget()) { endDemoStage(); } return; }
+            if (phaseStep >= phaseBudget) { restore(demoBestAssign); endDemoStage(); }
+            return;
+          }
           searchTotal++;
           if (liftOn) {
             liftSteps++;
@@ -1819,6 +1894,59 @@
         if (rest > 0 && posOn) t += " Every other district was then pushed as close to the floor as it would go.";
         return t;
       }
+      // the goal search proper (after any minimum-majority step)
+      function startGoalSearch() {
+        if (demoActive && !demoLock) lockDemo();
+        if (isMax) startNextTarget(true);
+        if (isProp) startFair();
+      }
+      let demoWPart = 0, demoSaved = null, demoTarget = null, curStage = 0, stageBest = Infinity;
+      // the next district to push over 50%: group j's r-th strongest district, for the
+      // first (group, rank) not yet a majority
+      function nextDemoTarget() {
+        demoTarget = null;
+        for (let j = 0; j < 4 && !demoTarget; j++) {
+          if (!demoMin[j]) continue;
+          for (let d = 0; d < k; d++) demoBuf[d] = dV[d] > 0 ? dG[j][d] / dV[d] : 0;
+          demoBuf.sort(); demoBuf.reverse();
+          for (let r = 0; r < demoMin[j]; r++) if (demoBuf[r] < 0.5005) { demoTarget = [j, r]; break; }
+        }
+        if (!demoTarget) return false;
+        curStage = stageShortfall(); stageBest = curStage;
+        demoBestAssign.set(assign);
+        phaseStep = 0; phaseBudget = Math.max(searchBudget, 20000) * 3; T0 = 0.5; T1 = 0.005; T = T0;
+        curE = energy();
+        return true;
+      }
+      function stageShortfall() {
+        const [j, r] = demoTarget;
+        for (let d = 0; d < k; d++) demoBuf[d] = dV[d] > 0 ? dG[j][d] / dV[d] : 0;
+        demoBuf.sort();
+        const s = demoBuf[k - 1 - r];
+        return s < 0.5005 ? (0.5005 - s) * 100 : 0;
+      }
+      function startDemoStage() {
+        demoStage = true; demoWPart = wPart; wPart = 0;
+        if (!demoBestAssign) demoBestAssign = new Int32Array(n);
+        demoSaved = [T0, T1, recomProb];
+        partE = 0;
+        demoLock = [0, 0, 0, 0];
+        if (!nextDemoTarget()) { endDemoStage(); return; }
+      }
+      function endDemoStage() {
+        curDemo = demoEnergy();
+        if (curDemo > 0) {
+          const c = majorityCounts(), short = [];
+          GROUPS.forEach((x, j) => { if (demoMin[j] > c[j]) short.push(c[j] + " of " + demoMin[j] + " majority-" + ["White", "Black", "Hispanic", "Asian"][j]); });
+          if (short.length) notes.push("Couldn't reach every minimum: got " + short.join(", ") + " districts.");
+        }
+        demoStage = false; wPart = demoWPart;
+        [T0, T1, recomProb] = demoSaved;
+        lockDemo();
+        phaseStep = 0; phaseBudget = searchBudget;
+        startGoalSearch();
+        partE = partisanE(); curE = energy(); T = T0;
+      }
       function finishSearch(achieved) {
         const margin = h > 0 ? " by " + (h * 200).toFixed(0) + "+ points" : "";
         if (isLift) {
@@ -1829,6 +1957,7 @@
           lock = currentLock();
         } else if (isMax) { posIdx = -1; goal = { achieved: cntTier[0] > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + " seats found: " + cntTier[0] + " of " + k + (margin ? " won" + margin : "") + "." + gerryText() }; }
         else if (mode === "competitive") goal = { achieved: true, text: cntComp + " of " + k + " districts within " + (band * 200).toFixed(0) + " points" };
+        else if (mode === "neutral") { /* no partisan goal: keep the fair-map text */ }
         else if (isProp) goal = { achieved: true, text: "Seats–votes curve pulled as close to the 1-for-1 line as the map allows (" + needD + " D / " + needR + " R would be an exact split)." };
         else {
           const want = needD + " D / " + needR + " R" + margin;
@@ -1914,6 +2043,7 @@
           gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins(), lift: isLift } : null,
           efficiencyGap: (wastedD - wastedR) / votes, // >0 means Dem votes are wasted more (map favors R)
           meanMedian: median - mean,                  // <0 means map favors R
+          majority: demoG ? { counts: demoActive ? majorityCounts() : null, min: demoMin, stage: demoStage, shortfall: demoActive ? curDemo : 0, best: demoBest } : null,
           minPP, belowMinPP: minPP > 0 ? districts.filter((x) => x.pp < minPP - 1e-9).length : 0,
           curveDev: fairness(),
           curveWindow: { lo: stateShare + xLo, hi: stateShare + xHi }, // statewide Harris shares the curve is scored over                       // gap from the 1-for-1 seats-votes line (points), lower is better
@@ -2008,6 +2138,8 @@
     // ---------- two-level runner: precincts first, then census blocks ----------
     // fine: block graph; group: precinct id per block; opts as in createEngine plus
     // coarsePolishSteps / finePolishSteps.
+    function hasMinMajority(opts) { const m = opts.minMajority; return !!m && ["W", "B", "H", "A"].some((x) => (m[x] | 0) > 0); }
+
     // ---------- runner with restarts ----------
     // Each run finishes normally. If the finished map has a district outside the
     // population tolerance, or below the minimum compactness (opts.minPP), it's thrown
@@ -2064,7 +2196,7 @@
       const k = opts.k | 0;
       const agg = group ? aggregate(fine, group) : null;
       const useCoarse = agg && k * 8 <= agg.graph.n;
-      const neutral = (opts.mode || "neutral") === "neutral";
+      const neutral = (opts.mode || "neutral") === "neutral" && !hasMinMajority(opts);
       let stage, coarse = null, eng = null;
       const blockAssign = new Int32Array(fine.n);
       const coarseTune = Object.assign({}, opts.tune && opts.tune.coarse);
@@ -2075,7 +2207,9 @@
         polishRecom: smallDistricts ? 0.02 : 0, polishT0: 0.003, polishT1: 0.0002, popW0: 300,
       }, opts.tune && opts.tune.fine);
       // fromCoarse: the map came out of the precinct stage, so its seat result is locked
+      let coarseNotes = [];
       function startFine(initialAssign, goal, fromCoarse) {
+        if (fromCoarse && coarse) coarseNotes = coarse.report(false).notes.filter((x) => !/^Couldn't reach ±/.test(x));
         eng = createEngine(fine, Object.assign({}, opts, {
           rand, initialAssign, goal, lockFromStart: !!fromCoarse, unitName: "block",
           phases: fromCoarse || neutral ? ["polish", "final"] : ["search", "polish", "final"],
@@ -2141,7 +2275,7 @@
         run(ms) { const done = current().run(ms); if (done) advance(); return this.phase === "done"; },
         finishNow() { current().finishNow(); if (current().phase === "done") advance(); },
         assignment,
-        report(full) { const r = current().report(full); r.stage = stage; r.useCoarse = useCoarse; return r; },
+        report(full) { const r = current().report(full); r.stage = stage; r.useCoarse = useCoarse; if (stage === "block" && coarseNotes.length) r.notes = coarseNotes.concat(r.notes); return r; },
       };
     }
 
@@ -2173,10 +2307,11 @@
         for (let e = 0; e < fine0.E; e++) if (econn[e] === 1) { const a = fm(fine0.eu[e]), b = fm(fine0.ev[e]); if (a !== b) pm[a] = b; }
         const ids = new Map(), mass = new Int32Array(n0);
         for (let u = 0; u < n0; u++) { const r = fm(u); let id = ids.get(r); if (id === undefined) { id = ids.size; ids.set(r, id); } mass[u] = id; }
-        return buildGraph({ n: n0, pop: fine0.pop, dem: fine0.dem, rep: fine0.rep, area: fine0.area, ext, county: fine0.county, eu: fine0.eu, ev: fine0.ev, elen: fine0.elen, econn, mass });
+        const dd = fine0.demo ? { vap: fine0.demo[0], vapW: fine0.demo[1], vapB: fine0.demo[2], vapH: fine0.demo[3], vapA: fine0.demo[4] } : {};
+        return buildGraph(Object.assign({ n: n0, pop: fine0.pop, dem: fine0.dem, rep: fine0.rep, area: fine0.area, ext, county: fine0.county, eu: fine0.eu, ev: fine0.ev, elen: fine0.elen, econn, mass }, dd));
       })();
       const k = opts.k | 0, n = fine.n;
-      const neutral = (opts.mode || "neutral") === "neutral";
+      const neutral = (opts.mode || "neutral") === "neutral" && !hasMinMajority(opts);
       const userTol = opts.tol == null ? 0.005 : opts.tol;
       let total = 0;
       for (let u = 0; u < n; u++) total += fine.pop[u];
@@ -2233,7 +2368,7 @@
         for (let u = 0; u < n; u++) blockAssign[u] = ga[gof[u]];
         engB = createEngine(fine, Object.assign({}, opts, {
           rand, initialAssign: Int32Array.from(blockAssign), goal: engA.goal, unitName: "block",
-          countyLock: true, countyTree: true, phases: [], tune: fineTune,
+          countyLock: true, countyTree: true, phases: [], tune: fineTune, demoLockFromStart: true,
         }));
         engB.init();
         stage = "split";
@@ -2252,7 +2387,7 @@
         const tolC = Math.min(0.05, Math.max(userTol, 0.005, 2 * (pp / np2) / ideal));
         engC = createEngine(aggC.graph, Object.assign({}, opts, {
           rand, initialAssign: init0, goal: engA.goal, unitName: "precinct", countyLock: true, splitCap: 0,
-          tol: tolC, strictPop: false, countyWeight: Math.max(1, opts.countyWeight || 0),
+          tol: tolC, strictPop: false, countyWeight: Math.max(1, opts.countyWeight || 0), demoLockFromStart: true,
           phases: neutral ? ["polish"] : ["search", "polish"], polishSteps: opts.coarsePolishSteps,
           tune: Object.assign({}, opts.tune && opts.tune.coarse),
         }));
@@ -2406,8 +2541,11 @@
       // still sees coastlines and bays; only contiguity ignores water.
       const pop = new Float64Array(nl), dem = new Float64Array(nl), rep = new Float64Array(nl), area = new Float64Array(nl);
       const ext = new Float64Array(nl), county = new Int32Array(nl), group = new Int32Array(nl);
+      const hasDemo = !!(A.vap && A.vapW && A.vapB && A.vapH && A.vapA);
+      const dkeys = ["vap", "vapW", "vapB", "vapH", "vapA"], dsum = hasDemo ? dkeys.map(() => new Float64Array(nl)) : null;
       for (let u = 0; u < n; u++) {
         const l = attach[u];
+        if (dsum) for (let j = 0; j < 5; j++) dsum[j][l] += A[dkeys[j]][u];
         dem[l] += bdem[u]; rep[l] += brep[u]; pop[l] += A.pop[u];
         area[l] += A.area[u] * 100; ext[l] += A.ext[u];
         if (landOf[u] >= 0) { county[l] = A.county[u]; group[l] = A.precinct[u]; }
@@ -2487,6 +2625,7 @@
         n: nl, pop, dem, rep, area, ext, county, group: piece, precinct: group, mass: landMass,
         eu: Int32Array.from(lu), ev: Int32Array.from(lv), elen: Float64Array.from(ll), econn: Uint8Array.from(lc),
         countyLinks: Int32Array.from(inCounty),
+        ...(dsum ? { vap: dsum[0], vapW: dsum[1], vapB: dsum[2], vapH: dsum[3], vapA: dsum[4] } : {}),
         landIds, landOf, attach, blocks: n, thin: thin.reduce((x, y) => x + y, 0),
         blockCounty: A.county, blockWater: water, sliverHome,
       };

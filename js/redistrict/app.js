@@ -49,7 +49,7 @@
     canvas: $("rd-map"), tip: $("rd-tip"), loading: $("rd-loading"), legend: $("rd-legend"),
     phases: $("rd-phases"), bar: $("rd-progress-bar"), statusText: $("rd-status-text"),
     results: $("rd-results"), tiles: $("rd-tiles"), chart: $("rd-chart"), sv: $("rd-sv"), svTip: $("rd-sv-tip"), svLegendWindow: $("rd-sv-legend-window"), legendTarget: $("rd-legend-target"), tbody: document.querySelector("#rd-table tbody"), notes: $("rd-notes"),
-    counties: $("rd-counties"), demo: $("rd-demo"), colorDemoWrap: $("rd-color-demo-wrap"), table: $("rd-table"), minpp: $("rd-minpp"), minppOut: $("rd-minpp-out"), csv: $("rd-csv"), json: $("rd-json"), png: $("rd-png"),
+    majField: $("rd-maj-field"), counties: $("rd-counties"), demo: $("rd-demo"), colorDemoWrap: $("rd-color-demo-wrap"), table: $("rd-table"), minpp: $("rd-minpp"), minppOut: $("rd-minpp-out"), csv: $("rd-csv"), json: $("rd-json"), png: $("rd-png"),
     superOn: $("rd-super"), live: $("rd-live"), liveWrap: $("rd-live-wrap"),
     apply: $("rd-apply"), applyHint: $("rd-apply-hint"),
   };
@@ -205,6 +205,11 @@
     const pmargin = new Float64Array(np);
     for (let p = 0; p < np; p++) { const t = meta.precincts.dem[p] + meta.precincts.rep[p]; pmargin[p] = t > 0 ? (100 * (meta.precincts.dem[p] - meta.precincts.rep[p])) / t : 0; }
     S.D = { meta, A, overview, raster: meta.raster, graph, n: meta.n, pop, populated, share: dem / (dem + rep), pmargin, np, colors: new Uint32Array(meta.n) };
+    if (A.vap) {
+      const t = { vap: 0, vapW: 0, vapB: 0, vapH: 0, vapA: 0 };
+      for (let u = 0; u < meta.n; u++) { t.vap += A.vap[u]; t.vapW += A.vapW[u]; t.vapB += A.vapB[u]; t.vapH += A.vapH[u]; t.vapA += A.vapA[u]; }
+      S.D.demoTotals = t;
+    }
     syncRangeNote(meta.name, dem / (dem + rep));
     el.statline.innerHTML = "<strong>" + escapeHtml(meta.name) + "</strong>: " + fmt(meta.n) + " census blocks · " + fmt(pop) + " people<br>2024: Harris " + pct(dem / (dem + rep)) + " · Trump " + pct(rep / (dem + rep)) + " (two-party)";
     el.k.value = meta.seats;
@@ -239,8 +244,34 @@
     if (S.D && k > S.D.populated) k = S.D.populated;
     return k;
   }
+  // fair share of majority districts: the group's share of adults times the number of
+  // districts; "up to" is the most there could be if every district it holds sat
+  // just over 50% (twice its share, capped at the number of districts)
+  const MAJ = [["W", "vapW"], ["B", "vapB"], ["H", "vapH"], ["A", "vapA"]];
+  function fairShares(k) {
+    const t = S.D && S.D.demoTotals;
+    if (!t || !t.vap) return null;
+    return MAJ.map(([g, key]) => { const sh = t[key] / t.vap; return { g, share: sh, fair: sh * k, round: Math.round(sh * k), most: Math.min(k, Math.floor(2 * sh * k + 1e-9)) }; });
+  }
+  function syncMajority() {
+    const k = kValue(), fs = fairShares(k);
+    el.majField.hidden = !fs;
+    if (!fs) return;
+    for (const f of fs) {
+      const inp = $("rd-maj-" + f.g);
+      inp.max = k;
+      if (+inp.value > k) inp.value = k;
+      $("rd-maj-" + f.g + "-fair").textContent = "fair share " + f.round + " (" + pct(f.share) + " × " + k + " = " + f.fair.toFixed(1) + "); up to ~" + f.most + " possible";
+    }
+  }
+  function minMajority(k) {
+    const o = {};
+    for (const [g] of MAJ) o[g] = Math.max(0, Math.min(k, Math.round(+$("rd-maj-" + g).value || 0)));
+    return o;
+  }
   function syncK() {
     if (!S.D) return;
+    syncMajority();
     const real = S.D.meta.seats;
     const k = kValue();
     const ideal = S.D.pop / k;
@@ -305,6 +336,7 @@
     return {
       k, mode: m, seed, effort: el.effort.value, curve: el.form.elements.curve.value,
       minPP: +el.minpp.value,
+      minMajority: S.D && S.D.demoTotals ? minMajority(k) : null,
       compact: +el.minpp.value > 0,
       endless: el.superOn.checked,
       // exact: every district within 1 person of the ideal (the ideal is rarely a whole
@@ -697,13 +729,18 @@
     const eg = r.efficiencyGap;
     tiles.push(tile("Efficiency gap", (Math.abs(eg) < 0.0005 ? "0%" : pct(Math.abs(eg))) + (Math.abs(eg) >= 0.0005 ? (eg > 0 ? " R" : " D") : ""), "Wasted-vote advantage. Above ~7% is a red flag."));
     const mm = r.meanMedian;
-    if (demoOn() && S.assign) {
+    const mins = S.opts.minMajority, anyMin = !!mins && Object.values(mins).some((x) => x > 0);
+    if ((demoOn() || anyMin) && S.assign && hasDemo()) {
       // majority districts by group (over 50% of adults), and majority-minority (non-White over 50%)
       const dd = districtDemo(k), counts = DEMO.map(() => 0);
       let mm = 0;
       for (const o of dd) { const sh = demoShares(o); sh.forEach((x, g) => { if (x > 0.5) counts[g]++; }); if (o.vap > 0 && (o.vap - o.vapW) / o.vap > 0.5) mm++; }
-      tiles.push(tile("Majority districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g]).join(" · "),
-        mm + " majority-minority (non-White adults over 50%). Hispanic is any race; White, Black and Asian are non-Hispanic, with Black and Asian counting anyone who reports that race.", "rd-tile-wide"));
+      const keyOf = { vapW: "W", vapB: "B", vapH: "H", vapA: "A" }, fs = fairShares(k) || [];
+      const fairOf = (key) => { const f = fs.find((x) => x.g === keyOf[key]); return f ? f.round : 0; };
+      const short = anyMin && DEMO.some((x, g) => counts[g] < (mins[keyOf[x.key]] || 0));
+      tiles.push(tile("Majority districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (min " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
+        "Fair share: " + DEMO.map((x) => x.name + " " + fairOf(x.key)).join(" · ") + ". " + mm + " majority-minority (non-White adults over 50%). Hispanic is any race; White, Black and Asian are non-Hispanic, with Black and Asian counting anyone who reports that race." +
+        (short ? " Not every minimum was reached." : ""), "rd-tile-wide" + (short ? " is-warn" : anyMin ? " is-good" : "")));
     }
     const cg = curveGap(r);
     tiles.push(tile("Seats–votes curve", cg.toFixed(1) + " seats off",
@@ -922,6 +959,7 @@
       if (o.curve === "range") { const w = rangeWindow(r.stateShare); settings.seatsVotesRange = { center: marginLabel(w.center), from: marginLabel(w.lo), to: marginLabel(w.hi), centerHarrisShare: round(w.center, 4), fromHarrisShare: round(w.lo, 4), toHarrisShare: round(w.hi, 4) }; }
     }
     if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
+    if (o.minMajority) settings.minimumMajorityDistricts = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
     if (m === "liftD" || m === "liftR") settings.weakestWinMarginPoints = r.gerry && r.gerry.wins ? round(r.gerry.margins[r.gerry.wins - 1], 2) : null;
     else if (m === "target") settings.safeSeatMarginPoints = o.margin;
     if (m === "competitive") settings.tossUpRangePoints = o.band;
