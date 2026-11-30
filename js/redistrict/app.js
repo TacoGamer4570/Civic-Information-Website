@@ -261,7 +261,7 @@
       const inp = $("rd-maj-" + f.g);
       inp.max = k;
       if (+inp.value > k) inp.value = k;
-      $("rd-maj-" + f.g + "-fair").textContent = "fair share " + f.round + " (" + pct(f.share) + " × " + k + " = " + f.fair.toFixed(1) + "); up to ~" + f.most + " possible";
+      $("rd-maj-" + f.g + "-fair").textContent = "fair share " + f.round + " (" + pct(f.share) + " × " + k + " = " + f.fair.toFixed(1) + ")";
     }
   }
   function minMajority(k) {
@@ -731,16 +731,16 @@
     const mm = r.meanMedian;
     const mins = S.opts.minMajority, anyMin = !!mins && Object.values(mins).some((x) => x > 0);
     if ((demoOn() || anyMin) && S.assign && hasDemo()) {
-      // majority districts by group (over 50% of adults), and majority-minority (non-White over 50%)
+      // largest-group (plurality) districts by group, and majority-minority (non-White over 50%)
       const dd = districtDemo(k), counts = DEMO.map(() => 0);
       let mm = 0;
-      for (const o of dd) { const sh = demoShares(o); sh.forEach((x, g) => { if (x > 0.5) counts[g]++; }); if (o.vap > 0 && (o.vap - o.vapW) / o.vap > 0.5) mm++; }
+      for (const o of dd) { if (o.vap > 0) counts[largestGroup(o).g]++; if (o.vap > 0 && (o.vap - o.vapW) / o.vap > 0.5) mm++; }
       const keyOf = { vapW: "W", vapB: "B", vapH: "H", vapA: "A" }, fs = fairShares(k) || [];
       const fairOf = (key) => { const f = fs.find((x) => x.g === keyOf[key]); return f ? f.round : 0; };
       const short = anyMin && DEMO.some((x, g) => counts[g] < (mins[keyOf[x.key]] || 0));
-      tiles.push(tile("Majority districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (min " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
+      tiles.push(tile("Largest-group districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (min " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
         "Fair share: " + DEMO.map((x) => x.name + " " + fairOf(x.key)).join(" · ") + ". " + mm + " majority-minority (non-White adults over 50%). Hispanic is any race; White, Black and Asian are non-Hispanic, with Black and Asian counting anyone who reports that race." +
-        (short ? " Not every minimum was reached." : ""), "rd-tile-wide" + (short ? " is-warn" : anyMin ? " is-good" : "")));
+        (short ? " Not every required count was reached." : anyMin ? " Every required count was reached." : ""), "rd-tile-wide" + (short ? " is-warn" : anyMin ? " is-good" : "")));
     }
     const cg = curveGap(r);
     tiles.push(tile("Seats–votes curve", cg.toFixed(1) + " seats off",
@@ -959,7 +959,7 @@
       if (o.curve === "range") { const w = rangeWindow(r.stateShare); settings.seatsVotesRange = { center: marginLabel(w.center), from: marginLabel(w.lo), to: marginLabel(w.hi), centerHarrisShare: round(w.center, 4), fromHarrisShare: round(w.lo, 4), toHarrisShare: round(w.hi, 4) }; }
     }
     if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
-    if (o.minMajority) settings.minimumMajorityDistricts = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
+    if (o.minMajority) settings.requiredPluralityDistricts = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
     if (m === "liftD" || m === "liftR") settings.weakestWinMarginPoints = r.gerry && r.gerry.wins ? round(r.gerry.margins[r.gerry.wins - 1], 2) : null;
     else if (m === "target") settings.safeSeatMarginPoints = o.margin;
     if (m === "competitive") settings.tossUpRangePoints = o.band;

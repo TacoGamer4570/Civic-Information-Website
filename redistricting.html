@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=20261130b">
-  <link rel="stylesheet" href="css/redistrict.css?v=20261130b">
+  <link rel="stylesheet" href="css/styles.css?v=20261130c">
+  <link rel="stylesheet" href="css/redistrict.css?v=20261130c">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -161,8 +161,8 @@
             <p class="hint small muted" id="rd-county-hint" hidden>Draws with whole counties, then splits as few counties as it can to even out population. After that, districts only change by moving whole counties (and by shifting the lines inside counties that are already split), so no other county is ever split. Takes longer, and shapes are less compact.</p>
           </div>
           <fieldset class="rd-field" id="rd-maj-field" hidden>
-            <legend>Majority districts (adults)</legend>
-            <p class="hint small muted">Minimum number of districts where each group is over 50% of the voting-age population. Hispanic is any race; White, Black and Asian are non-Hispanic (Black and Asian include anyone who reports that race). "Fair share" is the group's share of adults times the number of districts.</p>
+            <legend>Largest-group districts (adults)</legend>
+            <p class="hint small muted">Required number of districts where each group is the largest group among adults (voting-age population), by any share. If a finished map falls short, it's thrown away and the run starts over with a new random map, so asking for far more than the fair share may never finish (use Skip phase to stop). Hispanic is any race; White, Black and Asian are non-Hispanic (Black and Asian include anyone who reports that race). "Fair share" is the group's share of adults times the number of districts.</p>
             <div class="rd-maj">
               <label class="rd-maj-row"><span>White</span><input type="number" id="rd-maj-W" min="0" value="0" inputmode="numeric"><small id="rd-maj-W-fair"></small></label>
               <label class="rd-maj-row"><span>Black</span><input type="number" id="rd-maj-B" min="0" value="0" inputmode="numeric"><small id="rd-maj-B-fair"></small></label>
@@ -324,7 +324,7 @@
 
       <h3>Demographics</h3>
       <p>Turn on <strong>Demographics</strong> (above the map) to see each district's makeup and color the map by its largest group. It uses <strong>voting-age population</strong> (residents 18 and over, from the 2020 Census redistricting file, table P4), the measure courts use for Voting Rights Act questions. Groups are counted the way courts and the Justice Department count them: <strong>Hispanic</strong> is anyone Hispanic or Latino, of any race, and is counted only as Hispanic; <strong>White</strong> is non-Hispanic White alone; <strong>Black</strong> and <strong>Asian</strong> are non-Hispanic and count anyone who reports that race, alone or with another race (the "any part Black" count from <em>Georgia v. Ashcroft</em>). Someone who reports both Black and Asian counts in both, so the four shares can add up to a little over 100%. A <em>majority</em> district has more than 50% of its adults in that group; <em>majority-minority</em> means non-White adults are over 50%.</p>
-      <p><strong>Minimum majority districts</strong> (under More settings) require at least that many districts where each group is over 50% of adults. Next to each is the group's <em>fair share</em>: its share of the state's adults times the number of districts (rounded), and the most there could be in theory (if every such district sat just over 50%). The minimums come first: at the start of the goal search, the map pushes one required district at a time over 50% and locks it, then the next. Only then does it chase your goal, and no later step may drop a required majority district. If a minimum can't be reached, the results say how many it got, and the progress toward it is locked so shaping doesn't undo it. Some targets are hard or impossible where a group is spread out (a second majority-Black district in Alabama is famously difficult).</p>
+      <p><strong>Largest-group districts</strong> (under More settings) are required: at least that many districts where each group is the largest of the four among adults, by any share. Next to each is the group's <em>fair share</em>: its share of the state's adults times the number of districts (rounded). They come first: at the start of the goal search, the map makes one required district at a time a plurality for its group and locks it, then the next. Only then does it chase your goal, and no later step may lose one. If a finished map still falls short, it's thrown away and the run starts over from a new random map with a new seed, the same as for population and compactness. A target far above the fair share may be impossible, and the run would keep starting over: use Skip phase to stop.</p>
 
       <h3>Most wins, then shore up</h3>
       <p>The "Most Democratic/Republican wins, then shore up" goals first find the most wins they can for that party (any margin counts, or, with a safe-seat floor such as D+5, the most seats won by at least the floor). With that many locked, it lifts them one at a time from the bottom: first the weakest is made as strong as it will go, and its level is locked; then the next weakest is lifted as far as it will go without lowering the first; then the third without lowering either of those; and so on up. Nothing ever drops below the floor and no seat is given up. While population is balanced the margins can give a little; shaping and smoothing then keep each one within half a point of its level.</p>
@@ -355,8 +355,8 @@
     </div>
   </dialog>
 
-  <script src="js/redistrict/engine.js?v=20261130b"></script>
-  <script src="js/redistrict/map.js?v=20261130b"></script>
-  <script src="js/redistrict/app.js?v=20261130b"></script>
+  <script src="js/redistrict/engine.js?v=20261130c"></script>
+  <script src="js/redistrict/map.js?v=20261130c"></script>
+  <script src="js/redistrict/app.js?v=20261130c"></script>
 </body>
 </html>

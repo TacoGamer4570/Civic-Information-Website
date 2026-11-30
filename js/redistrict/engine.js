@@ -181,8 +181,10 @@
       // Only "skip phase" / stop (forceSkip) can end it early. The precinct stage of
       // a pipeline turns it off: whole precincts often can't get that close, and the
       // block stage finishes the job.
-      // Minimum majority districts (opts.minMajority = { W, B, H, A }): at least that
-      // many districts where the group is over 50% of adults (voting-age population).
+      // Minimum plurality districts (opts.minMajority = { W, B, H, A }): at least that
+      // many districts where the group is the largest of the four among adults
+      // (voting-age population), by any share. Required: a finished map short of any
+      // minimum is retried from a new seed (see createPipeline).
       // Met first in the goal search (a step that only works toward them), then locked:
       // later steps may never drop below the counts reached.
       const GROUPS = ["W", "B", "H", "A"];
@@ -195,23 +197,32 @@
         dV[from] -= demoG[0][x]; dV[to] += demoG[0][x];
         for (let j = 0; j < 4; j++) { dG[j][from] -= demoG[j + 1][x]; dG[j][to] += demoG[j + 1][x]; }
       }
-      // majority districts per group right now
+      // group j's lead in district d: its share of adults minus the largest other
+      // group's share (positive = it's the largest group)
+      const LEAD_EPS = 0.0005; // a hair, so a tie doesn't count
+      function leadOf(j, d) {
+        if (!(dV[d] > 0)) return -1;
+        let m = 0;
+        for (let i = 0; i < 4; i++) if (i !== j && dG[i][d] > m) m = dG[i][d];
+        return (dG[j][d] - m) / dV[d];
+      }
+      // plurality districts per group right now
       function majorityCounts() {
         const out = [0, 0, 0, 0];
-        for (let d = 0; d < k; d++) if (dV[d] > 0) for (let j = 0; j < 4; j++) if (dG[j][d] > 0.5 * dV[d]) out[j]++;
+        for (let d = 0; d < k; d++) for (let j = 0; j < 4; j++) if (leadOf(j, d) >= LEAD_EPS) { out[j]++; break; }
         return out;
       }
-      // how far from the minimums: for each group, its strongest `min` districts should
-      // be over 50% (a hair above, so a tie doesn't count); shortfall in points
+      // how far from the minimums: for each group, its `min` districts with the biggest
+      // lead should all lead; shortfall in points of share
       const demoBuf = new Float64Array(k);
       function demoEnergy() {
         let e = 0;
         for (let j = 0; j < 4; j++) {
           const m = demoMin[j];
           if (!m) continue;
-          for (let d = 0; d < k; d++) demoBuf[d] = dV[d] > 0 ? dG[j][d] / dV[d] : 0;
+          for (let d = 0; d < k; d++) demoBuf[d] = leadOf(j, d);
           demoBuf.sort();
-          for (let i = k - m; i < k; i++) if (demoBuf[i] < 0.5005) e += 0.5005 - demoBuf[i];
+          for (let i = k - m; i < k; i++) if (demoBuf[i] < LEAD_EPS) e += LEAD_EPS - demoBuf[i];
         }
         return e * 100;
       }
@@ -531,13 +542,15 @@
         return cntSafeD >= lock.safeD && cntSafeR >= lock.safeR && (lock.fair == null || curFair <= lock.fair);
       }
       // a district below the minimum counts 3x per point of shortfall, on top of the usual shape cost
-      function energy() { return wPart * partE + wComp * (compSum + 3 * floorSum) + wCty * splits + penSum + (demoStage ? 2 * curStage : 0); }
+      function energy() { return wPart * partE + wComp * (compSum + 3 * floorSum) + wCty * splits + penSum + (demoStage ? 10 * curStage : 0); }
 
       // ----- random cut edge -----
       function randomCutEdge() {
+        // while pushing a required district, most moves touch that district
+        const tgt = -1; // (aiming moves at one district didn't help: ReCom relabels districts)
         for (let t = 0; t < 20000; t++) {
           const e = (rand() * E) | 0;
-          if (econn[e] && assign[eu[e]] !== assign[ev[e]]) return e;
+          if (econn[e] && assign[eu[e]] !== assign[ev[e]] && (tgt < 0 || t > 4000 || assign[eu[e]] === tgt || assign[ev[e]] === tgt)) return e;
         }
         return -1;
       }
@@ -1664,8 +1677,10 @@
           }
         } else if (phase === "search") {
           if (demoStage) {
-            // one district at a time: push the current target over 50%, lock it, next
+            // one district at a time: make the current target lead, lock it, next
             if (curStage < stageBest - 1e-9) { stageBest = curStage; demoBestAssign.set(assign); }
+            // drifted well past the best: go back to it
+            if (phaseStep % 4000 === 0 && curStage > stageBest + 1) restore(demoBestAssign);
             if (curStage <= 0) { lockDemo(); if (!nextDemoTarget()) { endDemoStage(); } return; }
             if (phaseStep >= phaseBudget) { restore(demoBestAssign); endDemoStage(); }
             return;
@@ -1900,30 +1915,35 @@
         if (isMax) startNextTarget(true);
         if (isProp) startFair();
       }
-      let demoWPart = 0, demoSaved = null, demoTarget = null, curStage = 0, stageBest = Infinity;
+      let demoWPart = 0, demoSaved = null, demoTarget = null, curStage = 0, stageBest = Infinity, demoTargetD = -1;
+      // the district currently in the target's spot (group j's r-th biggest lead)
+      function targetDistrictId() { return -1; }
       // the next district to push over 50%: group j's r-th strongest district, for the
       // first (group, rank) not yet a majority
       function nextDemoTarget() {
         demoTarget = null;
         for (let j = 0; j < 4 && !demoTarget; j++) {
           if (!demoMin[j]) continue;
-          for (let d = 0; d < k; d++) demoBuf[d] = dV[d] > 0 ? dG[j][d] / dV[d] : 0;
+          for (let d = 0; d < k; d++) demoBuf[d] = leadOf(j, d);
           demoBuf.sort(); demoBuf.reverse();
-          for (let r = 0; r < demoMin[j]; r++) if (demoBuf[r] < 0.5005) { demoTarget = [j, r]; break; }
+          for (let r = 0; r < demoMin[j]; r++) if (demoBuf[r] < LEAD_EPS) { demoTarget = [j, r]; break; }
         }
         if (!demoTarget) return false;
+        demoTargetD = targetDistrictId();
         curStage = stageShortfall(); stageBest = curStage;
         demoBestAssign.set(assign);
-        phaseStep = 0; phaseBudget = Math.max(searchBudget, 20000) * 3; T0 = 0.5; T1 = 0.005; T = T0;
+        phaseStep = 0; phaseBudget = Math.max(searchBudget, 20000) * 8; T0 = 0.5; T1 = 0.005; T = T0;
         curE = energy();
         return true;
       }
+      // the target is a position, not a district number (redraws relabel districts):
+      // group j's r-th biggest lead should be a lead
       function stageShortfall() {
         const [j, r] = demoTarget;
-        for (let d = 0; d < k; d++) demoBuf[d] = dV[d] > 0 ? dG[j][d] / dV[d] : 0;
+        for (let d = 0; d < k; d++) demoBuf[d] = leadOf(j, d);
         demoBuf.sort();
         const s = demoBuf[k - 1 - r];
-        return s < 0.5005 ? (0.5005 - s) * 100 : 0;
+        return s < LEAD_EPS ? (LEAD_EPS - s) * 100 : 0;
       }
       function startDemoStage() {
         demoStage = true; demoWPart = wPart; wPart = 0;
@@ -1937,10 +1957,10 @@
         curDemo = demoEnergy();
         if (curDemo > 0) {
           const c = majorityCounts(), short = [];
-          GROUPS.forEach((x, j) => { if (demoMin[j] > c[j]) short.push(c[j] + " of " + demoMin[j] + " majority-" + ["White", "Black", "Hispanic", "Asian"][j]); });
+          GROUPS.forEach((x, j) => { if (demoMin[j] > c[j]) short.push(c[j] + " of " + demoMin[j] + " " + ["White", "Black", "Hispanic", "Asian"][j] + "-plurality"); });
           if (short.length) notes.push("Couldn't reach every minimum: got " + short.join(", ") + " districts.");
         }
-        demoStage = false; wPart = demoWPart;
+        demoStage = false; wPart = demoWPart; demoTargetD = -1;
         [T0, T1, recomProb] = demoSaved;
         lockDemo();
         phaseStep = 0; phaseBudget = searchBudget;
@@ -2043,7 +2063,7 @@
           gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins(), lift: isLift } : null,
           efficiencyGap: (wastedD - wastedR) / votes, // >0 means Dem votes are wasted more (map favors R)
           meanMedian: median - mean,                  // <0 means map favors R
-          majority: demoG ? { counts: demoActive ? majorityCounts() : null, min: demoMin, stage: demoStage, shortfall: demoActive ? curDemo : 0, best: demoBest } : null,
+          majority: demoG ? { counts: demoActive ? majorityCounts() : null, min: demoMin, stage: demoStage, shortfall: demoActive ? curDemo : 0, best: demoBest, target: demoTarget, targetShortfall: curStage, targetBest: stageBest } : null,
           minPP, belowMinPP: minPP > 0 ? districts.filter((x) => x.pp < minPP - 1e-9).length : 0,
           curveDev: fairness(),
           curveWindow: { lo: stateShare + xLo, hi: stateShare + xHi }, // statewide Harris shares the curve is scored over                       // gap from the 1-for-1 seats-votes line (points), lower is better
@@ -2148,7 +2168,7 @@
     // (Skip phase keeps whatever it has).
     function createPipeline(fine, group, opts) {
       let seed = opts.seed == null ? (Math.random() * 4294967296) >>> 0 : opts.seed >>> 0;
-      let inner = null, restarts = 0, skipped = false, popFails = 0, ppFails = 0;
+      let inner = null, restarts = 0, skipped = false, popFails = 0, ppFails = 0, demoFails = 0;
       function make() {
         inner = createPipelineOnce(fine, group, Object.assign({}, opts, {
           seed, restartOnStuck: true, startAssign: restarts ? null : opts.startAssign,
@@ -2172,7 +2192,8 @@
           if (done && !skipped) {
             const r = inner.report(false);
             const popBad = r.maxDev > r.userTol + 1e-12, ppBad = r.minPP > 0 && r.belowMinPP > 0;
-            if (popBad || ppBad) { if (popBad) popFails++; if (ppBad) ppFails++; restart(); return false; }
+            const mj = r.majority, demoBad = !!(mj && mj.counts && mj.min.some((m, j) => mj.counts[j] < m));
+            if (popBad || ppBad || demoBad) { if (popBad) popFails++; if (ppBad) ppFails++; if (demoBad) demoFails++; restart(); return false; }
           }
           return done;
         },
@@ -2182,7 +2203,7 @@
           const r = inner.report(full);
           r.seed = seed; r.restarts = restarts;
           if (restarts) {
-          const why = [popFails ? popFails + " outside the population tolerance" : "", ppFails ? ppFails + " below the minimum compactness" : ""].filter(Boolean).join(", ");
+          const why = [popFails ? popFails + " outside the population tolerance" : "", ppFails ? ppFails + " below the minimum compactness" : "", demoFails ? demoFails + " short of a required plurality district" : ""].filter(Boolean).join(", ");
           r.notes = ["Started over with a new random map " + restarts + " time" + (restarts === 1 ? "" : "s") + " (finished maps " + why + "); now seed " + seed + "."].concat(r.notes);
         }
           return r;
