@@ -49,7 +49,7 @@
     canvas: $("rd-map"), tip: $("rd-tip"), loading: $("rd-loading"), legend: $("rd-legend"),
     phases: $("rd-phases"), bar: $("rd-progress-bar"), statusText: $("rd-status-text"),
     results: $("rd-results"), tiles: $("rd-tiles"), chart: $("rd-chart"), sv: $("rd-sv"), svTip: $("rd-sv-tip"), svLegendWindow: $("rd-sv-legend-window"), legendTarget: $("rd-legend-target"), tbody: document.querySelector("#rd-table tbody"), notes: $("rd-notes"),
-    counties: $("rd-counties"), minpp: $("rd-minpp"), minppOut: $("rd-minpp-out"), csv: $("rd-csv"), json: $("rd-json"), png: $("rd-png"),
+    counties: $("rd-counties"), demo: $("rd-demo"), colorDemoWrap: $("rd-color-demo-wrap"), table: $("rd-table"), minpp: $("rd-minpp"), minppOut: $("rd-minpp-out"), csv: $("rd-csv"), json: $("rd-json"), png: $("rd-png"),
     superOn: $("rd-super"), live: $("rd-live"), liveWrap: $("rd-live-wrap"),
     apply: $("rd-apply"), applyHint: $("rd-apply-hint"),
   };
@@ -70,6 +70,65 @@
   }
   function leanIndex(m) { for (let i = 0; i < LEAN.length; i++) if (m >= LEAN[i].min) return i; return LEAN.length - 1; }
   function leanColor(m) { return LEAN[leanIndex(m)].color; }
+
+  // ---------- demographics (voting-age population) ----------
+  // show or hide everything demographic; switch the map to "Largest group" when turned on
+  function syncDemo(changed) {
+    const ok = hasDemo();
+    el.demo.disabled = !ok;
+    el.demo.parentElement.title = ok ? "Voting-age population: Hispanic (any race), and non-Hispanic White, Black and Asian" : "No demographic data for this state yet";
+    const on = ok && el.demo.checked;
+    el.colorDemoWrap.hidden = !on;
+    if (changed) {
+      if (on) { S.colorBeforeDemo = S.colorMode; setColorMode("demo"); }
+      else if (S.colorMode === "demo") {
+        const prev = S.colorBeforeDemo && S.colorBeforeDemo !== "demo" ? S.colorBeforeDemo : "lean";
+        setColorMode(S.assign ? (prev === "precinct" ? "lean" : prev) : "precinct");
+      }
+    } else if (!on && S.colorMode === "demo") setColorMode(S.assign ? "lean" : "precinct");
+    if (S.report) renderResults();
+  }
+  // Hispanic of any race; White, Black and Asian are non-Hispanic. Black and Asian
+  // count anyone who reports that race at all (alone or with another race), as courts
+  // do; someone reporting both counts in both, so the shares can top 100% slightly.
+  const DEMO = [
+    { key: "vapW", name: "White", slot: 6 },
+    { key: "vapB", name: "Black", slot: 1 },
+    { key: "vapH", name: "Hispanic", slot: 2 },
+    { key: "vapA", name: "Asian", slot: 3 },
+  ];
+  function hasDemo() { return !!(S.D && S.D.A.vap); }
+  function demoOn() { return hasDemo() && el.demo.checked; }
+  // per-district sums over census blocks: [{ vap, vapW, vapB, vapH, vapA }]
+  function districtDemo(k) {
+    const A = S.D.A, a = S.assign, out = [];
+    for (let d = 0; d < k; d++) out.push({ vap: 0, vapW: 0, vapB: 0, vapH: 0, vapA: 0 });
+    if (!a) return out;
+    for (let u = 0; u < S.D.n; u++) {
+      const o = out[a[u]];
+      if (!o) continue;
+      o.vap += A.vap[u]; o.vapW += A.vapW[u]; o.vapB += A.vapB[u]; o.vapH += A.vapH[u]; o.vapA += A.vapA[u];
+    }
+    return out;
+  }
+  // largest group and its share of adults
+  function largestGroup(o) {
+    let best = 0;
+    for (let g = 1; g < DEMO.length; g++) if (o[DEMO[g].key] > o[DEMO[best].key]) best = g;
+    return { g: best, share: o.vap > 0 ? o[DEMO[best].key] / o.vap : 0 };
+  }
+  // the group's color, lighter when its share is smaller: under 50%, 50-75%, 75%+
+  function mixHex(hex, bg, t) {
+    const c = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const a = c(hex), b = c(bg);
+    return "rgb(" + a.map((x, i) => Math.round(b[i] + (x - b[i]) * t)).join(",") + ")";
+  }
+  function demoColor(g, share) {
+    const cat = (isDark() ? CAT_DARK : CAT_LIGHT)[DEMO[g].slot];
+    const bg = isDark() ? "#1d1c1a" : "#ffffff";
+    return mixHex(cat, bg, share >= 0.75 ? 1 : share >= 0.5 ? 0.68 : 0.38);
+  }
+  function demoShares(o) { return DEMO.map((x) => (o.vap > 0 ? o[x.key] / o.vap : 0)); }
   function isDark() {
     const t = document.documentElement.getAttribute("data-theme");
     if (t) return t === "dark";
@@ -167,6 +226,8 @@
     el.loading.hidden = true;
     el.run.disabled = false;
     setColorMode("precinct");
+    syncDemo(false);
+    if (demoOn()) setColorMode("demo");
     setStatus("idle", 0, "Showing 2024 results by precinct. Pick your settings and press <strong>Draw the map</strong>.");
   }
 
@@ -480,6 +541,25 @@
     const D = S.D, A = D.A, n = D.n, colors = D.colors;
     const pack = window.RedistrictMap.packColor;
     const leanPacked = LEAN.map((b) => pack(resolveVar(b.color)));
+    if (S.colorMode === "demo" && hasDemo()) {
+      if (S.assign) {
+        const dd = districtDemo(S.report.k).map((o) => { const lg = largestGroup(o); return pack(demoColor(lg.g, lg.share)); });
+        for (let u = 0; u < n; u++) colors[u] = dd[S.assign[u]];
+      } else {
+        const empty = pack(resolveVar("var(--map-empty)") || "#ddd");
+        const cache = new Map();
+        for (let u = 0; u < n; u++) {
+          if (!A.vap[u]) { colors[u] = empty; continue; }
+          const lg = largestGroup({ vap: A.vap[u], vapW: A.vapW[u], vapB: A.vapB[u], vapH: A.vapH[u], vapA: A.vapA[u] });
+          const key = lg.g * 3 + (lg.share >= 0.75 ? 2 : lg.share >= 0.5 ? 1 : 0);
+          let c = cache.get(key);
+          if (c === undefined) { c = pack(demoColor(lg.g, lg.share)); cache.set(key, c); }
+          colors[u] = c;
+        }
+      }
+      S.map.setPlan(colors, S.assign, S.assign ? districtLabels() : []);
+      return;
+    }
     if (S.colorMode === "precinct" || !S.assign) {
       const pc = new Uint32Array(D.np);
       for (let p = 0; p < D.np; p++) pc[p] = leanPacked[leanIndex(D.pmargin[p])];
@@ -505,6 +585,12 @@
     renderPlan();
   }
   function renderLegend() {
+    if (S.colorMode === "demo" && hasDemo()) {
+      el.legend.innerHTML = '<span class="rd-legend-title">Largest group, adults' + (S.assign ? " (by district)" : "") + "</span>" +
+        DEMO.map((x, g) => '<span class="rd-demo-key"><i style="background:' + demoColor(g, 1) + '"></i>' + x.name + "</span>").join("") +
+        '<span class="muted">Lighter = smaller share (under 50%, 50–75%, 75%+).</span>' + countyLegend();
+      return;
+    }
     if (S.colorMode === "district" && S.assign) {
       el.legend.innerHTML = '<span class="muted">Each color is a district; neighbors always differ. Numbers label each district.</span>' + countyLegend();
       return;
@@ -537,13 +623,16 @@
     let html = '<div class="rd-tip-h">Block ' + blockGeoid(u) + ' <span class="muted">' + escapeHtml(county) + "</span></div>" +
       '<div class="mono small">' + fmt(A.pop[u]) + " people" + (g.dem[li] + g.rep[li] >= 0.5 ? " · est. " + fmt(g.dem[li]) + " Harris, " + fmt(g.rep[li]) + " Trump" : "") + "</div>" +
       '<div class="mono small muted">Precinct ' + escapeHtml(pname) + ": " + (pt ? "Harris " + pct(pd / pt) + " · Trump " + pct(pr / pt) : "no votes reported") + "</div>";
+    const demoLine = (o) => '<div class="mono small">Adults: ' + DEMO.map((x, g) => x.name + " " + pct(demoShares(o)[g], 0)).join(" · ") + "</div>";
+    if (demoOn() && A.vap[u] > 0) html += demoLine({ vap: A.vap[u], vapW: A.vapW[u], vapB: A.vapB[u], vapH: A.vapH[u], vapA: A.vapA[u] });
     let di = -1;
     if (S.assign && S.report) {
       di = S.assign[u];
       const ds = S.report.districts[di];
       if (ds) {
         const mm = 100 * (2 * ds.share - 1);
-        html += '<div class="rd-tip-d"><strong>District ' + (di + 1) + "</strong> · " + marginText(mm) + '<div class="mono small">' + fmt(ds.pop) + " people (" + (ds.pop >= S.report.ideal ? "+" : "") + fmt(ds.pop - S.report.ideal) + ") · Polsby–Popper " + ds.pp.toFixed(2) + "</div></div>";
+        html += '<div class="rd-tip-d"><strong>District ' + (di + 1) + "</strong> · " + marginText(mm) + '<div class="mono small">' + fmt(ds.pop) + " people (" + (ds.pop >= S.report.ideal ? "+" : "") + fmt(ds.pop - S.report.ideal) + ") · Polsby–Popper " + ds.pp.toFixed(2) + "</div>" +
+          (demoOn() && S.demoByDistrict && S.demoByDistrict[di] ? demoLine(S.demoByDistrict[di]) : "") + "</div>";
       }
     }
     tip.innerHTML = html;
@@ -608,6 +697,14 @@
     const eg = r.efficiencyGap;
     tiles.push(tile("Efficiency gap", (Math.abs(eg) < 0.0005 ? "0%" : pct(Math.abs(eg))) + (Math.abs(eg) >= 0.0005 ? (eg > 0 ? " R" : " D") : ""), "Wasted-vote advantage. Above ~7% is a red flag."));
     const mm = r.meanMedian;
+    if (demoOn() && S.assign) {
+      // majority districts by group (over 50% of adults), and majority-minority (non-White over 50%)
+      const dd = districtDemo(k), counts = DEMO.map(() => 0);
+      let mm = 0;
+      for (const o of dd) { const sh = demoShares(o); sh.forEach((x, g) => { if (x > 0.5) counts[g]++; }); if (o.vap > 0 && (o.vap - o.vapW) / o.vap > 0.5) mm++; }
+      tiles.push(tile("Majority districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g]).join(" · "),
+        mm + " majority-minority (non-White adults over 50%). Hispanic is any race; White, Black and Asian are non-Hispanic, with Black and Asian counting anyone who reports that race.", "rd-tile-wide"));
+    }
     const cg = curveGap(r);
     tiles.push(tile("Seats–votes curve", cg.toFixed(1) + " seats off",
       wholeCurve() ? "Average gap from the 1-for-1 line (each point of vote = one point of seats) over every statewide vote share from 0% to 100%." :
@@ -771,6 +868,9 @@
   }
 
   function renderTable(r) {
+    const demo = demoOn() ? districtDemo(r.k) : null;
+    S.demoByDistrict = demo; // reused by the hover box
+    el.table.classList.toggle("show-demo", !!demo);
     const rows = r.districts.map((d) => {
       const t = d.dem + d.rep;
       const m = 100 * (2 * d.share - 1);
@@ -779,7 +879,8 @@
         "<td>" + fmt(d.pop) + "</td><td>" + (diff >= 0 ? "+" : "−") + fmt(Math.abs(diff)) + " <span class='muted'>(" + (d.dev >= 0 ? "+" : "") + pct(d.dev, 3) + ")</span></td>" +
         "<td>" + pct(t ? d.dem / t : 0) + "</td><td>" + pct(t ? d.rep / t : 0) + "</td>" +
         '<td class="' + (m > 0 ? "party-d-ink" : "party-r-ink") + '">' + marginText(m) + "</td>" +
-        "<td>" + d.pp.toFixed(2) + "</td><td>" + fmt(d.units) + "</td><td>" + (d.counties == null ? "…" : d.counties) + "</td></tr>";
+        "<td>" + d.pp.toFixed(2) + "</td><td>" + fmt(d.units) + "</td><td>" + (d.counties == null ? "…" : d.counties) + "</td>" +
+        (demo ? demoShares(demo[d.id]).map((x) => '<td class="rd-demo-col">' + pct(x) + "</td>").join("") : "") + "</tr>";
     });
     el.tbody.innerHTML = rows.join("");
     const unitHead = document.querySelector("#rd-table thead th:nth-child(8)");
@@ -858,6 +959,13 @@
     };
     const n = S.D.n;
     for (let u = 0; u < n; u++) head.districts[S.assign[u]].blocks++;
+    if (hasDemo()) {
+      districtDemo(k).forEach((o, d) => {
+        head.districts[d].votingAgePopulation = o.vap;
+        head.districts[d].votingAgeShares = { hispanic: round(o.vap ? o.vapH / o.vap : 0, 4), white: round(o.vap ? o.vapW / o.vap : 0, 4), black: round(o.vap ? o.vapB / o.vap : 0, 4), asian: round(o.vap ? o.vapA / o.vap : 0, 4) };
+      });
+      head.data.demographics = "Voting-age population (2020 P.L. 94-171 table P4): Hispanic of any race; non-Hispanic White alone; non-Hispanic Black and Asian alone or in combination";
+    }
     // assignment written in pieces so huge states don't build one giant string
     const parts = [JSON.stringify(head, null, 2).replace(/\n}$/, ',\n  "assignment": {\n')];
     let chunk = "";
@@ -913,6 +1021,12 @@
     renderLegend();
   });
   el.json.addEventListener("click", exportJson);
+  // demographics on/off (remembered on this device)
+  try { el.demo.checked = localStorage.getItem("rd-demo") === "1"; } catch (e) {}
+  el.demo.addEventListener("change", () => {
+    try { localStorage.setItem("rd-demo", el.demo.checked ? "1" : "0"); } catch (e) {}
+    syncDemo(true);
+  });
   el.png.addEventListener("click", exportPng);
   el.tbody.addEventListener("mouseover", (e) => {
     const tr = e.target.closest("tr");

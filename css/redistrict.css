@@ -113,6 +113,10 @@
 .rd-tools-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .rd-check { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; font-weight: 700; cursor: pointer; user-select: none; }
 .rd-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.rd-check input:disabled { cursor: not-allowed; }
+.rd-table:not(.show-demo) .rd-demo-col { display: none; }
+.rd-demo-key { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
+.rd-demo-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
 .rd-legend-county { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .rd-legend-county::before { content: ""; width: 20px; height: 0; border-top: 2px dashed var(--map-county); }
 .rd-icon-btn { width: 34px; height: 34px; border: 2px solid var(--line); border-radius: 10px; background: var(--paper); font-weight: 700; font-size: 1.1rem; cursor: pointer; box-shadow: 2px 2px 0 var(--shadow-c); }
