@@ -319,6 +319,7 @@ const EXPECT = {
   IA: { pop: 3190369, seats: 4, share: 0.4328 },
   WV: { pop: 1793716, seats: 2, share: 0.2866 },
   NM: { pop: 2117522, seats: 3, share: 0.5307 },
+  MS: { pop: 2961279, seats: 4, share: 0.3842 },
 };
 const loaded = {};
 for (const st of Object.keys(EXPECT)) {

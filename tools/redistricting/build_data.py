@@ -15,7 +15,7 @@ For each state this script:
 
 Usage:
   pip install shapely pyproj numpy scipy geopandas rasterio
-  python3 tools/redistricting/build_data.py [TX CA PA VA NC FL MI OH GA NV WI AZ NY IL MN CO OR WA NH MD MA NJ TN IN MO SC AL MT KY LA IA] [--cache DIR]
+  python3 tools/redistricting/build_data.py [TX CA PA VA NC FL MI OH GA NV WI AZ NY IL MN CO OR WA NH MD MA NJ TN IN MO SC AL MT KY LA IA WV NM MS] [--cache DIR]
 
 Downloads (~1.8 GB) are cached in --cache (default .cache/redistricting).
 """
@@ -69,6 +69,7 @@ STATES = {
     "IA": {"fips": "19", "name": "Iowa", "seats": 4, "pl": "Iowa"},
     "WV": {"fips": "54", "name": "West Virginia", "seats": 2, "pl": "West_Virginia"},
     "NM": {"fips": "35", "name": "New Mexico", "seats": 3, "pl": "New_Mexico"},
+    "MS": {"fips": "28", "name": "Mississippi", "seats": 4, "pl": "Mississippi"},
 }
 NYT_URL = "https://int.nyt.com/newsgraphics/elections/map-data/2024/national/{st}-precincts-with-results.topojson.gz"
 PL_URL = ("https://www2.census.gov/programs-surveys/decennial/2020/data/"
