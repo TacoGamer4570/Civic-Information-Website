@@ -738,9 +738,9 @@
       const keyOf = { vapW: "W", vapB: "B", vapH: "H", vapA: "A" }, fs = fairShares(k) || [];
       const fairOf = (key) => { const f = fs.find((x) => x.g === keyOf[key]); return f ? f.round : 0; };
       const short = anyMin && DEMO.some((x, g) => counts[g] < (mins[keyOf[x.key]] || 0));
-      tiles.push(tile("Largest-group districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (min " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
+      tiles.push(tile("Largest-group districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (target " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
         "Fair share: " + DEMO.map((x) => x.name + " " + fairOf(x.key)).join(" · ") + ". " + mm + " majority-minority (non-White adults over 50%). Hispanic is any race; White, Black and Asian are non-Hispanic, with Black and Asian counting anyone who reports that race." +
-        (short ? " Not every required count was reached." : anyMin ? " Every required count was reached." : ""), "rd-tile-wide" + (short ? " is-warn" : anyMin ? " is-good" : "")));
+        (short ? " Not every target was reached; this is as close as it got." : anyMin ? " Every target was reached." : ""), "rd-tile-wide" + (short ? " is-warn" : anyMin ? " is-good" : "")));
     }
     const cg = curveGap(r);
     tiles.push(tile("Seats–votes curve", cg.toFixed(1) + " seats off",
@@ -959,7 +959,7 @@
       if (o.curve === "range") { const w = rangeWindow(r.stateShare); settings.seatsVotesRange = { center: marginLabel(w.center), from: marginLabel(w.lo), to: marginLabel(w.hi), centerHarrisShare: round(w.center, 4), fromHarrisShare: round(w.lo, 4), toHarrisShare: round(w.hi, 4) }; }
     }
     if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
-    if (o.minMajority) settings.requiredPluralityDistricts = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
+    if (o.minMajority) settings.targetPluralityDistricts = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
     if (m === "liftD" || m === "liftR") settings.weakestWinMarginPoints = r.gerry && r.gerry.wins ? round(r.gerry.margins[r.gerry.wins - 1], 2) : null;
     else if (m === "target") settings.safeSeatMarginPoints = o.margin;
     if (m === "competitive") settings.tossUpRangePoints = o.band;

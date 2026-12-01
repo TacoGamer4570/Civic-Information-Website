@@ -183,8 +183,8 @@
       // block stage finishes the job.
       // Minimum plurality districts (opts.minMajority = { W, B, H, A }): at least that
       // many districts where the group is the largest of the four among adults
-      // (voting-age population), by any share. Required: a finished map short of any
-      // minimum is retried from a new seed (see createPipeline).
+      // (voting-age population), by any share. A target, not a requirement: the map
+      // gets as close as it can, and the progress is locked so later steps keep it.
       // Met first in the goal search (a step that only works toward them), then locked:
       // later steps may never drop below the counts reached.
       const GROUPS = ["W", "B", "H", "A"];
@@ -1958,7 +1958,7 @@
         if (curDemo > 0) {
           const c = majorityCounts(), short = [];
           GROUPS.forEach((x, j) => { if (demoMin[j] > c[j]) short.push(c[j] + " of " + demoMin[j] + " " + ["White", "Black", "Hispanic", "Asian"][j] + "-plurality"); });
-          if (short.length) notes.push("Couldn't reach every minimum: got " + short.join(", ") + " districts.");
+          if (short.length) notes.push("Got as close as it could to the largest-group targets: " + short.join(", ") + " districts.");
         }
         demoStage = false; wPart = demoWPart; demoTargetD = -1;
         [T0, T1, recomProb] = demoSaved;
@@ -2168,7 +2168,7 @@
     // (Skip phase keeps whatever it has).
     function createPipeline(fine, group, opts) {
       let seed = opts.seed == null ? (Math.random() * 4294967296) >>> 0 : opts.seed >>> 0;
-      let inner = null, restarts = 0, skipped = false, popFails = 0, ppFails = 0, demoFails = 0;
+      let inner = null, restarts = 0, skipped = false, popFails = 0, ppFails = 0;
       function make() {
         inner = createPipelineOnce(fine, group, Object.assign({}, opts, {
           seed, restartOnStuck: true, startAssign: restarts ? null : opts.startAssign,
@@ -2192,8 +2192,7 @@
           if (done && !skipped) {
             const r = inner.report(false);
             const popBad = r.maxDev > r.userTol + 1e-12, ppBad = r.minPP > 0 && r.belowMinPP > 0;
-            const mj = r.majority, demoBad = !!(mj && mj.counts && mj.min.some((m, j) => mj.counts[j] < m));
-            if (popBad || ppBad || demoBad) { if (popBad) popFails++; if (ppBad) ppFails++; if (demoBad) demoFails++; restart(); return false; }
+            if (popBad || ppBad) { if (popBad) popFails++; if (ppBad) ppFails++; restart(); return false; }
           }
           return done;
         },
@@ -2203,7 +2202,7 @@
           const r = inner.report(full);
           r.seed = seed; r.restarts = restarts;
           if (restarts) {
-          const why = [popFails ? popFails + " outside the population tolerance" : "", ppFails ? ppFails + " below the minimum compactness" : "", demoFails ? demoFails + " short of a required plurality district" : ""].filter(Boolean).join(", ");
+          const why = [popFails ? popFails + " outside the population tolerance" : "", ppFails ? ppFails + " below the minimum compactness" : ""].filter(Boolean).join(", ");
           r.notes = ["Started over with a new random map " + restarts + " time" + (restarts === 1 ? "" : "s") + " (finished maps " + why + "); now seed " + seed + "."].concat(r.notes);
         }
           return r;
