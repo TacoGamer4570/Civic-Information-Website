@@ -265,6 +265,13 @@
       $("rd-maj-" + f.g + "-fair").textContent = "fair share " + f.round + " (" + pct(f.share) + " × " + k + " = " + f.fair.toFixed(1) + ")";
     }
   }
+  // what counts as a group's district: "plurality" (largest share) or "majority" (over 50%)
+  function majRule() { return el.form.elements.majrule.value === "majority" ? "majority" : "plurality"; }
+  function syncMajRule() {
+    $("rd-majrule-hint").textContent = majRule() === "majority"
+      ? "Target number of districts where each group is more than 50% of adults (voting-age population)."
+      : "Target number of districts where each group is the largest group among adults (voting-age population), by any share.";
+  }
   function minMajority(k) {
     const o = {};
     for (const [g] of MAJ) o[g] = Math.max(0, Math.min(k, Math.round(+$("rd-maj-" + g).value || 0)));
@@ -338,6 +345,7 @@
       k, mode: m, seed, effort: el.effort.value, curve: el.form.elements.curve.value,
       minPP: +el.minpp.value,
       minMajority: S.D && S.D.demoTotals ? minMajority(k) : null,
+      majorityRule: majRule(),
       compact: +el.minpp.value > 0,
       endless: el.superOn.checked,
       // exact: every district within 1 person of the ideal (the ideal is rarely a whole
@@ -730,16 +738,21 @@
     const eg = r.efficiencyGap;
     tiles.push(tile("Efficiency gap", (Math.abs(eg) < 0.0005 ? "0%" : pct(Math.abs(eg))) + (Math.abs(eg) >= 0.0005 ? (eg > 0 ? " R" : " D") : ""), "Wasted-vote advantage. Above ~7% is a red flag."));
     const mm = r.meanMedian;
-    const mins = S.opts.minMajority, anyMin = !!mins && Object.values(mins).some((x) => x > 0);
+    const mins = S.opts.minMajority, anyMin = !!mins && Object.values(mins).some((x) => x > 0), byMaj = S.opts.majorityRule === "majority";
     if ((demoOn() || anyMin) && S.assign && hasDemo()) {
       // largest-group (plurality) districts by group, and majority-minority (non-White over 50%)
       const dd = districtDemo(k), counts = DEMO.map(() => 0);
       let mm = 0;
-      for (const o of dd) { if (o.vap > 0) counts[largestGroup(o).g]++; if (o.vap > 0 && (o.vap - o.vapW) / o.vap > 0.5) mm++; }
+      for (const o of dd) {
+        if (!(o.vap > 0)) continue;
+        if (byMaj) DEMO.forEach((x, g) => { if (o[x.key] / o.vap > 0.5) counts[g]++; });
+        else counts[largestGroup(o).g]++;
+        if ((o.vap - o.vapW) / o.vap > 0.5) mm++;
+      }
       const keyOf = { vapW: "W", vapB: "B", vapH: "H", vapA: "A" }, fs = fairShares(k) || [];
       const fairOf = (key) => { const f = fs.find((x) => x.g === keyOf[key]); return f ? f.round : 0; };
       const short = anyMin && DEMO.some((x, g) => counts[g] < (mins[keyOf[x.key]] || 0));
-      tiles.push(tile("Largest-group districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (target " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
+      tiles.push(tile(byMaj ? "Majority districts (adults, over 50%)" : "Largest-group districts (adults)", DEMO.map((x, g) => x.name + " " + counts[g] + (anyMin && mins[keyOf[x.key]] ? " (target " + mins[keyOf[x.key]] + ")" : "")).join(" · "),
         "Fair share: " + DEMO.map((x) => x.name + " " + fairOf(x.key)).join(" · ") + ". " + mm + " majority-minority (non-White adults over 50%). Hispanic is any race; White, Black and Asian are non-Hispanic, with Black and Asian counting anyone who reports that race." +
         (short ? " Not every target was reached; this is as close as it got." : anyMin ? " Every target was reached." : ""), "rd-tile-wide" + (short ? " is-warn" : anyMin ? " is-good" : "")));
     }
@@ -960,7 +973,7 @@
       if (o.curve === "range") { const w = rangeWindow(r.stateShare); settings.seatsVotesRange = { center: marginLabel(w.center), from: marginLabel(w.lo), to: marginLabel(w.hi), centerHarrisShare: round(w.center, 4), fromHarrisShare: round(w.lo, 4), toHarrisShare: round(w.hi, 4) }; }
     }
     if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
-    if (o.minMajority) settings.targetPluralityDistricts = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
+    if (o.minMajority) settings[o.majorityRule === "majority" ? "targetMajorityDistricts" : "targetPluralityDistricts"] = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
     if (m === "liftD" || m === "liftR") settings.weakestWinMarginPoints = r.gerry && r.gerry.wins ? round(r.gerry.margins[r.gerry.wins - 1], 2) : null;
     else if (m === "target") settings.safeSeatMarginPoints = o.margin;
     if (m === "competitive") settings.tossUpRangePoints = o.band;
@@ -1048,6 +1061,7 @@
   function minppWords(v) { return v === 0 ? "Any shape" : v < 0.15 ? "Loose" : v < 0.25 ? "Moderate" : v < 0.35 ? "Compact" : v < 0.5 ? "Very compact" : "Extreme"; }
   const syncMinpp = () => { const v = +el.minpp.value; el.minppOut.textContent = v.toFixed(2) + " · " + minppWords(v); };
   el.minpp.addEventListener("input", syncMinpp);
+  for (const r of el.form.elements.majrule) r.addEventListener("change", syncMajRule);
   syncMinpp();
   const syncCountyHint = () => { el.countyHint.hidden = el.county.value !== "required"; };
   el.county.addEventListener("change", syncCountyHint);

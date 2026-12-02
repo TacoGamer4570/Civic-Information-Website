@@ -181,9 +181,9 @@
       // Only "skip phase" / stop (forceSkip) can end it early. The precinct stage of
       // a pipeline turns it off: whole precincts often can't get that close, and the
       // block stage finishes the job.
-      // Minimum plurality districts (opts.minMajority = { W, B, H, A }): at least that
-      // many districts where the group is the largest of the four among adults
-      // (voting-age population), by any share. A target, not a requirement: the map
+      // Target districts per group (opts.minMajority = { W, B, H, A }): districts where
+      // the group is the largest of the four among adults (voting-age population), by
+      // any share, or with opts.majorityRule "majority", over 50% of adults. A target, not a requirement: the map
       // gets as close as it can, and the progress is locked so later steps keep it.
       // Met first in the goal search (a step that only works toward them), then locked:
       // later steps may never drop below the counts reached.
@@ -198,18 +198,22 @@
         for (let j = 0; j < 4; j++) { dG[j][from] -= demoG[j + 1][x]; dG[j][to] += demoG[j + 1][x]; }
       }
       // group j's lead in district d: its share of adults minus the largest other
-      // group's share (positive = it's the largest group)
-      const LEAD_EPS = 0.0005; // a hair, so a tie doesn't count
+      // group's share (positive = it's the largest group), or in majority mode, its
+      // share minus 50% (positive = an outright majority)
+      const MAJ_RULE = opts.majorityRule === "majority";
+      const LEAD_EPS = MAJ_RULE ? 1e-6 : 0.0005; // a hair, so a tie (or exactly 50%) doesn't count
       function leadOf(j, d) {
         if (!(dV[d] > 0)) return -1;
+        if (MAJ_RULE) return dG[j][d] / dV[d] - 0.5;
         let m = 0;
         for (let i = 0; i < 4; i++) if (i !== j && dG[i][d] > m) m = dG[i][d];
         return (dG[j][d] - m) / dV[d];
       }
-      // plurality districts per group right now
+      // target districts per group right now (Black and Asian counts overlap, so in
+      // majority mode a district can, rarely, count for both)
       function majorityCounts() {
         const out = [0, 0, 0, 0];
-        for (let d = 0; d < k; d++) for (let j = 0; j < 4; j++) if (leadOf(j, d) >= LEAD_EPS) { out[j]++; break; }
+        for (let d = 0; d < k; d++) for (let j = 0; j < 4; j++) if (leadOf(j, d) >= LEAD_EPS) { out[j]++; if (!MAJ_RULE) break; }
         return out;
       }
       // how far from the minimums: for each group, its `min` districts with the biggest
@@ -1957,8 +1961,8 @@
         curDemo = demoEnergy();
         if (curDemo > 0) {
           const c = majorityCounts(), short = [];
-          GROUPS.forEach((x, j) => { if (demoMin[j] > c[j]) short.push(c[j] + " of " + demoMin[j] + " " + ["White", "Black", "Hispanic", "Asian"][j] + "-plurality"); });
-          if (short.length) notes.push("Got as close as it could to the largest-group targets: " + short.join(", ") + " districts.");
+          GROUPS.forEach((x, j) => { if (demoMin[j] > c[j]) short.push(c[j] + " of " + demoMin[j] + " " + ["White", "Black", "Hispanic", "Asian"][j] + (MAJ_RULE ? "-majority" : "-plurality")); });
+          if (short.length) notes.push("Got as close as it could to the " + (MAJ_RULE ? "majority" : "largest-group") + " targets: " + short.join(", ") + " districts.");
         }
         demoStage = false; wPart = demoWPart; demoTargetD = -1;
         [T0, T1, recomProb] = demoSaved;
@@ -2063,7 +2067,7 @@
           gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins(), lift: isLift } : null,
           efficiencyGap: (wastedD - wastedR) / votes, // >0 means Dem votes are wasted more (map favors R)
           meanMedian: median - mean,                  // <0 means map favors R
-          majority: demoG ? { counts: demoActive ? majorityCounts() : null, min: demoMin, stage: demoStage, shortfall: demoActive ? curDemo : 0, best: demoBest, target: demoTarget, targetShortfall: curStage, targetBest: stageBest } : null,
+          majority: demoG ? { rule: MAJ_RULE ? "majority" : "plurality", counts: demoActive ? majorityCounts() : null, min: demoMin, stage: demoStage, shortfall: demoActive ? curDemo : 0, best: demoBest, target: demoTarget, targetShortfall: curStage, targetBest: stageBest } : null,
           minPP, belowMinPP: minPP > 0 ? districts.filter((x) => x.pp < minPP - 1e-9).length : 0,
           curveDev: fairness(),
           curveWindow: { lo: stateShare + xLo, hi: stateShare + xHi }, // statewide Harris shares the curve is scored over                       // gap from the 1-for-1 seats-votes line (points), lower is better
