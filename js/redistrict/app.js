@@ -473,7 +473,7 @@
     if (r.phase === "smooth") return "refine";
     if (r.stage === "precinct" || r.stage === "county" || r.stage === "refine" || !r.useCoarse) {
       if (r.phase === "final") return "refine";
-      return r.phase === "polish" ? "polish" : r.phase;
+      return r.phase === "shape" ? "balance" : r.phase;
     }
     if (r.stage === "split") return "balance";
     return "refine";
@@ -517,7 +517,7 @@
         const goalText = r.goal.text ? r.goal.text[0].toLowerCase() + r.goal.text.slice(1) : "";
         const now = type === "paused" ? "paused" : r.stage === "block" && (r.phase === "polish" || r.phase === "final") && r.useCoarse
           ? "refining with census blocks"
-          : ({ init: "starting", balance: "balancing population", search: escapeHtml(goalText), polish: "making it compact", final: "final balancing" }[r.phase] || "") + " (moving " + unit + ")";
+          : ({ init: "starting", balance: "balancing population", search: escapeHtml(goalText), polish: "making it compact", shape: "shaping districts before the partisan search", final: "final balancing" }[r.phase] || "") + " (moving " + unit + ")";
         text = "<strong>Superthinking · cycle " + r.endless.cycle + "</strong> · best so far: " + escapeHtml(best) + "<br><span class='muted'>Now " + now + ". Press <em>Stop &amp; keep best</em> whenever you like.</span>";
         setStatus(uiStep(r), r.phaseProgress, text);
       }

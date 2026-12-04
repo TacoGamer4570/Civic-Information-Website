@@ -550,10 +550,22 @@
       const compact = opts.compact !== false && (opts.minPP == null || opts.minPP > 0);
       const phases = (opts.phases || (mode === "neutral" && !demoActive ? ["polish", "final"] : ["search", "polish", "final"]))
         .filter((p) => compact || p !== "polish");
+      // Gerrymanders with a minimum compactness: shape the first draft before the
+      // search. The search may not add to the shortfall below the minimum (see
+      // lockOk), and once seats are locked the later phases can't fix much, so the
+      // districts need to meet it before the search starts.
+      if (isMax && minPP > 0 && phases.includes("search")) phases.splice(phases.indexOf("search"), 0, "shape");
       let phaseIdx = -1;
 
+      // During the goal search the minimum compactness is a hard floor: no move may
+      // add to the total shortfall below it (moves that trade shape between districts,
+      // or shrink it, are fine). Without this the partisan push grows arms that the
+      // later phases, with the seats locked, can't take back, so the finished map
+      // fails the minimum and the run starts over again and again.
+      let floorBefore = Infinity;
       function lockOk() {
         if (countyLockOn && splits > splitCap) return false;
+        if (phase === "search" && minPP > 0 && floorSum > floorBefore + 1e-9) return false;
         if (demoLock && !demoLockOk()) return false;
         if (!lock) return true;
         if (lock.tiers) {
@@ -1563,7 +1575,10 @@
       function enterPhase(p) {
         phase = p; phaseStep = 0; best = null;
         softPop = p === "polish" || p === "final";
-        wCenter = p === "balance" || p === "final" ? 200 : 0;
+        // (in the final phase only if it still has balancing to do: once every district
+        // is within tolerance, the pull would drag districts toward the exact ideal at
+        // the expense of their shapes, which with a loose tolerance wrecks compactness)
+        wCenter = p === "balance" || (p === "final" && worstDev() > tol) ? 200 : 0;
         wPop = p === "final" ? 1e6 : p === "polish" ? tune.popW0 : 1000;
         if (p === "balance") {
           // compactness counts too, so moves inside the population band aren't free
@@ -1578,6 +1593,11 @@
           if (strictPop && !countyTreeOn && worstDev() > tol) exactBalance();
           wPart = 0; wComp = compact ? 0.1 : 0; wCty = wCounty * 0.05; T0 = tune.balanceT0; T1 = tune.balanceT1; recomProb = tune.balanceRecom;
           phaseBudget = Math.max(20000, searchBudget, 3 * n, 2000 * k);
+        } else if (p === "shape") {
+          setTol(baseTol);
+          lock = null;
+          wPart = 0; wComp = 1; wCty = wCounty;
+          T0 = tune.polishT0; T1 = tune.polishT1; phaseBudget = polishBudget; recomProb = tune.polishRecom;
         } else if (p === "search") {
           setTol(exactPop ? Math.max(baseTol, SEARCH_TOL_EXACT) : baseTol);
           wPart = 1; wComp = compact ? tune.searchComp : 0; wCty = wCounty * tune.searchComp; T0 = tune.searchT0; T1 = tune.searchT1;
@@ -1678,6 +1698,7 @@
 
       function stepOnce() {
         stepCount++; phaseStep++;
+        floorBefore = floorSum;
         const frac = Math.min(1, phaseStep / phaseBudget);
         T = T0 * Math.pow(T1 / T0, frac);
         if (phase === "balance" && countyTreeOn && !treeDone) {
@@ -1774,6 +1795,9 @@
             restore(best.assign);
             finishSearch(false);
           }
+        } else if (phase === "shape") {
+          // done once every district meets the minimum (or out of steps)
+          if ((check && floorSum === 0 && popOk()) || phaseStep >= phaseBudget) nextPhase();
         } else if (phase === "polish") {
           // ramp the population penalty: loose early, strict at the end
           if ((phaseStep & 255) === 0) { wPop = tune.popW0 * Math.pow(tune.popW1 / tune.popW0, frac); recomputePen(); curE = energy(); }
@@ -1811,7 +1835,7 @@
         if (!compact || !strictPop || !popOk()) { phase = "done"; return; }
         relock();
         phase = "smooth"; phaseStep = 0; phaseBudget = Math.max(20000, 2 * n);
-        wComp = 1; wPop = 1e6; softPop = true; recomProb = 0; T0 = T1 = T = 1e-6;
+        wComp = 1; wPop = 1e6; wCenter = 0; softPop = true; recomProb = 0; T0 = T1 = T = 1e-6;
         recomputePen(); partE = partisanE(); curE = energy();
       }
       function pairInTol(A, B) { const lim = tol * ideal + 1e-6; return Math.abs(dPop[A] - ideal) <= lim && Math.abs(dPop[B] - ideal) <= lim; }
@@ -2160,7 +2184,7 @@
         // "skip phase" / stop: the only way to end balancing early (just this once)
         finishNow() {
           forceSkip = true;
-          if (phase === "polish") { nextPhase(); }
+          if (phase === "polish" || phase === "shape") { nextPhase(); }
           else if (phase === "final") { if (best) restore(best.assign); phase = "done"; }
           else if (phase === "smooth") phase = "done";
           else if (phase === "search" || phase === "balance") {
