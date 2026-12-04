@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=20261202">
-  <link rel="stylesheet" href="css/redistrict.css?v=20261202">
+  <link rel="stylesheet" href="css/styles.css?v=20261204">
+  <link rel="stylesheet" href="css/redistrict.css?v=20261204">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -134,6 +134,15 @@
             <output id="rd-margin-out" class="mono">3 pts</output>
           </div>
           <p class="hint small muted" id="rd-margin-hint">A seat only counts if the winner leads by at least this much in the 2024 presidential vote.</p>
+        </div>
+
+        <div class="rd-field" id="rd-exact-field" hidden>
+          <label class="rd-check"><input type="checkbox" id="rd-exact-on"> Exact seat split</label>
+          <div class="rd-range" id="rd-exact-wrap" hidden>
+            <input type="range" id="rd-exact" min="0" max="38" value="16" aria-label="Seats for the party">
+            <output id="rd-exact-out" class="mono">16 D – 22 R</output>
+          </div>
+          <p class="hint small muted" id="rd-exact-hint" hidden>The party wins exactly this many seats, no more. With that split locked, its weakest win is lifted as far as it goes, then the next weakest, and so on. Seats that can't reach the floor still count as wins.</p>
         </div>
 
         <details class="rd-more">
@@ -329,6 +338,7 @@
 
       <h3>Demographics</h3>
       <p>Turn on <strong>Demographics</strong> (above the map) to see each district's makeup and color the map by its largest group. It uses <strong>voting-age population</strong> (residents 18 and over, from the 2020 Census redistricting file, table P4), the measure courts use for Voting Rights Act questions. Groups are counted the way courts and the Justice Department count them: <strong>Hispanic</strong> is anyone Hispanic or Latino, of any race, and is counted only as Hispanic; <strong>White</strong> is non-Hispanic White alone; <strong>Black</strong> and <strong>Asian</strong> are non-Hispanic and count anyone who reports that race, alone or with another race (the "any part Black" count from <em>Georgia v. Ashcroft</em>). Someone who reports both Black and Asian counts in both, so the four shares can add up to a little over 100%. A <em>majority</em> district has more than 50% of its adults in that group; <em>majority-minority</em> means non-White adults are over 50%.</p>
+      <p><strong>Exact seat split</strong> (with Most wins, then shore up): instead of as many wins as possible, the party wins exactly the number you set. The search stops counting there and pushes every other district under 50%; once the split is reached it's locked, so no later step adds or drops a win. Then the weakest win is lifted, then the next, as usual. With a safe-seat floor, as many of those seats as possible clear the floor first; the rest still count as wins.</p>
       <p><strong>Demographic target districts</strong> (under More settings) are targets: the number of districts for each group. Choose what counts: <em>Largest share</em> means the group is the largest of the four among adults, by any share; <em>Outright majority</em> means the group is more than 50% of the district's adults. The same rule is used for the results. Next to each is the group's <em>fair share</em>: its share of the state's adults times the number of districts (rounded). They come first: at the start of the goal search, the map makes one target district at a time a plurality (or majority) for its group and locks it, then the next. Only then does it chase your goal, and no later step may lose one. If it can't reach a target, it keeps the closest it got (locked, so shaping doesn't undo it) and the results say how many it reached.</p>
 
       <h3>Most wins, then shore up</h3>
@@ -360,8 +370,8 @@
     </div>
   </dialog>
 
-  <script src="js/redistrict/engine.js?v=20261202"></script>
-  <script src="js/redistrict/map.js?v=20261202"></script>
-  <script src="js/redistrict/app.js?v=20261202"></script>
+  <script src="js/redistrict/engine.js?v=20261204"></script>
+  <script src="js/redistrict/map.js?v=20261204"></script>
+  <script src="js/redistrict/app.js?v=20261204"></script>
 </body>
 </html>

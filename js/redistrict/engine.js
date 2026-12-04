@@ -295,7 +295,14 @@
       const favorR = mode === "maxR" || mode === "liftR";
       // (with a safe-seat floor, "wins" are seats won by at least the floor)
       const floorPts = opts.margin || 0;
-      const tierMargins = isLift ? [floorPts] : isMax ? (floorPts > 0 ? [floorPts, 0] : [0]) : [];
+      // Exact split (opts.exactSeats): the favored party wins exactly that many seats,
+      // no more and no fewer. The counts stop there, the rest are pushed under 50%,
+      // and once that's reached no later step may add a win. With it, a lift mode
+      // counts wins of any size too (safe ones first), so the split holds even when
+      // not every seat can reach the floor.
+      const exactSeats = isMax && opts.exactSeats != null ? Math.max(0, Math.min(k, opts.exactSeats | 0)) : -1;
+      const exactOn = exactSeats >= 0;
+      const tierMargins = isLift && !exactOn ? [floorPts] : isMax ? (floorPts > 0 ? [floorPts, 0] : [0]) : [];
       const thFloor = 0.5 + floorPts / 200 + (floorPts === 0 ? 1e-9 : 0);
       const posLock = new Float64Array(k).fill(-Infinity), lockBuf = new Float64Array(k);
       const posOn = isMax && k <= 400;
@@ -316,6 +323,21 @@
       let liftOn = false, liftW = 0, liftIdx = -1, liftBar = 0, liftBest = 0, liftSteps = 0, liftBestAssign = null;
       function tierBits(s) { const p = pshare(s); let b = 0; for (let j = 0; j < nTier; j++) if (p >= tierTh[j]) b |= 1 << j; return b; }
       function addTier(b, sgn) { for (let j = 0; j < nTier; j++) if (b & (1 << j)) cntTier[j] += sgn; }
+      // seats the favored party wins (any margin); the last tier is the plain-win line
+      // whenever an exact split is on
+      function winsNow() { return cntTier[nTier - 1]; }
+      // exact split: how far the districts past the exact count are over 50% (points)
+      function excessWins() {
+        if (!exactOn) return 0;
+        const b = partySorted(sortBuf);
+        let e = 0;
+        for (let i = exactSeats; i < k; i++) { const x = b[i] - 0.5 + 1e-6; if (x > 0) e += x; }
+        return e * 100;
+      }
+      // lift modes: the level a counted seat may never drop under (the floor for safe
+      // seats; a plain win for the narrower wins of an exact split)
+      function liftBase(q) { return q < cntTier[0] ? thFloor : 0.5 + 1e-9; }
+      function liftCount() { return exactOn ? winsNow() : cntTier[0]; }
 
       // scratch buffers
       const loc = new Int32Array(n).fill(-1);
@@ -502,7 +524,7 @@
           const th = tierTh[tierIdx], need = Math.min(k, maxTarget);
           let e = 0;
           for (let i = k - need; i < k; i++) { const x = th - sortBuf[i]; if (x > 0) e += x; }
-          return e * 100;
+          return e * 100 + excessWins();
         }
         sortBuf.set(shares); sortBuf.sort(); // ascending: weakest Dem districts first
         let e = 0;
@@ -536,6 +558,7 @@
         if (!lock) return true;
         if (lock.tiers) {
           for (let j = 0; j < nTier; j++) if (lock.tiers[j] >= 0 && cntTier[j] < lock.tiers[j]) return false;
+          if (lock.cap != null && winsNow() > lock.cap) return false;
           if (lock.pos) {
             const b = partySorted(lockBuf);
             for (let q = 0; q < k; q++) if (b[q] < lock.pos[q]) return false;
@@ -1560,7 +1583,7 @@
           wPart = 1; wComp = compact ? tune.searchComp : 0; wCty = wCounty * tune.searchComp; T0 = tune.searchT0; T1 = tune.searchT1;
           phaseBudget = searchBudget; recomProb = tune.searchRecom;
           lock = null;
-          if (isMax) { tierIdx = 0; posIdx = -1; tierLock.fill(-1); posLock.fill(-Infinity); lock = { tiers: tierLock, pos: posLock }; }
+          if (isMax) { tierIdx = 0; posIdx = -1; tierLock.fill(-1); posLock.fill(-Infinity); lock = { tiers: tierLock, pos: posLock, cap: null }; }
         } else if (p === "polish") {
           setTol(baseTol);
           relock();
@@ -1605,16 +1628,18 @@
         if (isProp) return { safeD: 0, safeR: 0, comp: 0, fair: fairOn ? curFair + FAIR_SLACK : null };
         if (!isMax) return { safeD: cntSafeD, safeR: cntSafeR, comp: cntComp };
         const b = partySorted(new Float64Array(k)), pos = new Float64Array(k).fill(-Infinity);
+        // exact split: never more wins than now (the exact count, once it's reached)
+        const cap = exactOn ? Math.max(exactSeats, winsNow()) : null;
         if (isLift) {
           // every one stays at or above the floor (a win, with no floor), and each
           // can't drop more than half a point below the level it was lifted to
-          const w = cntTier[0];
-          for (let q = 0; q < w; q++) pos[q] = Math.max(thFloor, b[q] - 0.0025);
-          return { tiers: Array.from(cntTier), pos };
+          const w = liftCount();
+          for (let q = 0; q < w; q++) pos[q] = Math.max(liftBase(q), b[q] - 0.0025);
+          return { tiers: Array.from(cntTier), pos, cap };
         }
         for (let q = 0; q < cntTier[0]; q++) pos[q] = thFloor; // safe seats: anywhere at or above the floor
-        if (posOn) for (let q = cntTier[0]; q < k; q++) pos[q] = Math.min(b[q], thFloor) - LOCK_SLACK;
-        return { tiers: Array.from(cntTier), pos };
+        if (posOn) for (let q = cntTier[0]; q < (exactOn ? Math.min(k, cap) : k); q++) pos[q] = Math.min(b[q], thFloor) - LOCK_SLACK;
+        return { tiers: Array.from(cntTier), pos, cap };
       }
       function startNextTarget(first) {
         if (first) {
@@ -1624,6 +1649,7 @@
           bestAchievedAssign.set(assign);
         }
         maxTarget = first ? cntTier[tierIdx] + 1 : maxTarget + 1;
+        if (exactOn) maxTarget = Math.min(maxTarget, exactSeats);
         if (!favorR) { needD = Math.min(k, maxTarget); needR = 0; } else { needR = Math.min(k, maxTarget); needD = 0; }
         targetSteps = 0; phaseStep = 0;
         partE = partisanE();
@@ -1716,7 +1742,7 @@
               restore(posBestAssign);
               posLock[posIdx] = Math.min(posBestVal, thFloor) - 1e-9;
               posIdx++;
-              if (posIdx >= k) { finishSearch(true); return; }
+              if (posIdx >= (exactOn ? exactSeats : k)) { finishSearch(true); return; }
               startPosition();
             }
             return;
@@ -1727,12 +1753,12 @@
             if (partE === 0) {
               bestAchievedT = maxTarget;
               bestAchievedAssign.set(assign);
-              if (maxTarget >= k) { nextTier(); return; }
+              if (maxTarget >= (exactOn ? exactSeats : k)) { nextTier(); return; }
               startNextTarget(false);
               T = T0 * 0.5;
             } else if (targetSteps >= patience || searchTotal >= phaseBudget * (4 + 2 * nTier)) {
               restore(bestAchievedAssign);
-              if (searchTotal >= phaseBudget * (4 + 2 * nTier)) { for (let j = tierIdx; j < nTier; j++) tierLock[j] = cntTier[j]; if (isLift) { startLift(); return; } finishSearch(true); return; }
+              if (searchTotal >= phaseBudget * (4 + 2 * nTier)) { for (let j = tierIdx; j < nTier; j++) tierLock[j] = cntTier[j]; if (exactOn) lock.cap = Math.max(exactSeats, winsNow()); if (isLift) { startLift(); return; } finishSearch(true); return; }
               nextTier();
             }
             return;
@@ -1779,7 +1805,7 @@
       // Gerrymander locks breathe while population is balanced: only the win counts
       // are kept, so blocks can move freely enough to even out population. Once
       // balanced (and for shaping), the margins are locked again at their new level.
-      function breathe() { if (lock && lock.tiers && lock.pos) lock = { tiers: lock.tiers, pos: null }; }
+      function breathe() { if (lock && lock.tiers && lock.pos) lock = { tiers: lock.tiers, pos: null, cap: lock.cap }; }
       function relock() { if (isMax && lock && lock.tiers && !lock.pos) lock = currentLock(); }
       function finishOrSmooth() {
         if (!compact || !strictPop || !popOk()) { phase = "done"; return; }
@@ -1868,20 +1894,22 @@
         tierIdx++;
         if (tierIdx < nTier) { startNextTarget(true); return; }
         tierIdx = nTier - 1;
+        // exact split: from here on, no step may add a win
+        if (exactOn) lock.cap = Math.max(exactSeats, winsNow());
         if (isLift) { startLift(); return; }
         posIdx = cntTier[0]; // first district below the floor
         // Safe seats are floored, not frozen: while squeezing, each may give up votes
         // (to help the districts below) as long as it stays at or above the floor.
         for (let q = 0; q < posIdx; q++) posLock[q] = thFloor;
-        if (!posOn || posIdx >= k) { posIdx = -1; finishSearch(true); return; }
+        if (!posOn || posIdx >= (exactOn ? exactSeats : k)) { posIdx = -1; finishSearch(true); return; }
         startPosition();
       }
       function startLift() {
-        liftW = cntTier[0];
+        liftW = liftCount();
         if (liftW === 0) { finishSearch(true); return; }
         liftOn = true;
         // every seat counted stays at or above the floor (a win, with no floor)
-        for (let q = 0; q < liftW; q++) posLock[q] = thFloor;
+        for (let q = 0; q < liftW; q++) posLock[q] = liftBase(q);
         if (!liftBestAssign) liftBestAssign = new Int32Array(n);
         liftIdx = liftW - 1;
         startLiftRank();
@@ -1974,8 +2002,10 @@
       function finishSearch(achieved) {
         const margin = h > 0 ? " by " + (h * 200).toFixed(0) + "+ points" : "";
         if (isLift) {
-          const w = cntTier[0];
-          goal = { achieved: w > 0, text: "Most " + (favorR ? "Republican" : "Democratic") + (floorPts > 0 ? " seats won by " + floorPts + "+ found: " : " wins found: ") + w + " of " + k + "; then the weakest was made as strong as it would go, then the next weakest without lowering it, and so on up." };
+          const w = liftCount(), pty = favorR ? "Republican" : "Democratic";
+          goal = { achieved: exactOn ? w === exactSeats : w > 0, text: (exactOn
+            ? (w === exactSeats ? "Exactly " + w + " " + pty + " wins of " + k : "Couldn't make exactly " + exactSeats + " " + pty + " wins; closest: " + w + " of " + k) + (floorPts > 0 ? " (" + cntTier[0] + " won by " + floorPts + "+)" : "")
+            : "Most " + pty + (floorPts > 0 ? " seats won by " + floorPts + "+ found: " : " wins found: ") + w + " of " + k) + "; then the weakest was made as strong as it would go, then the next weakest without lowering it, and so on up." };
           // lock what the lift reached (the search's own lock only kept the win count,
           // so shaping could wear the weakest win back down)
           lock = currentLock();
@@ -2064,7 +2094,7 @@
         return {
           phase, step: stepCount, k, ideal, tol, userTol, stateShare, unitName,
           seats: outcome(), districts, maxDev, minPop, maxPop, meanPP: ppSum / k,
-          gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins(), lift: isLift } : null,
+          gerry: isMax ? { floor: floorPts, safe: cntTier[0], wins: cntTier[nTier - 1], margins: partyMargins(), lift: isLift, exact: exactOn ? exactSeats : null } : null,
           efficiencyGap: (wastedD - wastedR) / votes, // >0 means Dem votes are wasted more (map favors R)
           meanMedian: median - mean,                  // <0 means map favors R
           majority: demoG ? { rule: MAJ_RULE ? "majority" : "plurality", counts: demoActive ? majorityCounts() : null, min: demoMin, stage: demoStage, shortfall: demoActive ? curDemo : 0, best: demoBest, target: demoTarget, targetShortfall: curStage, targetBest: stageBest } : null,
@@ -2098,10 +2128,10 @@
           const party = favorR ? "Republican" : "Democratic", need = Math.min(k, maxTarget);
           if (liftOn) {
             const nth = liftW - liftIdx, ord = nth === 1 ? "weakest" : nth + (nth === 2 ? "nd" : nth === 3 ? "rd" : "th") + " weakest";
-            return { achieved: false, text: "Locked " + liftW + " " + party + (floorPts > 0 ? " seats won by " + floorPts + "+" : " wins") + "; lifting the " + ord + " (now " + (favorR ? "R+" : "D+") + (200 * liftBest - 100).toFixed(1) + ") without lowering the ones below it" };
+            return { achieved: false, text: "Locked " + liftW + " " + party + (floorPts > 0 && !exactOn ? " seats won by " + floorPts + "+" : " wins") + "; lifting the " + ord + " (now " + (favorR ? "R+" : "D+") + (200 * liftBest - 100).toFixed(1) + ") without lowering the ones below it" };
           }
           if (posIdx >= 0) return { achieved: false, text: "Locked " + cntTier[0] + " safe seats and " + cntTier[nTier - 1] + " wins; now pushing the #" + (posIdx + 1) + " district toward the floor" };
-          if (tierIdx === 0) return { achieved: false, text: "Trying for " + need + " " + party + " seats" + (floorPts > 0 ? " won by " + floorPts + "+" : "") };
+          if (tierIdx === 0) return { achieved: false, text: "Trying for " + need + " " + party + " seats" + (floorPts > 0 ? " won by " + floorPts + "+" : "") + (exactOn ? " (exactly " + exactSeats + " wins)" : "") };
           return { achieved: false, text: "Locked " + cntTier[0] + " safe seats; now trying for " + need + " " + party + " wins" };
         }
         if (mode === "competitive") return { achieved: false, text: "Making districts competitive" };

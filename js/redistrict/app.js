@@ -43,6 +43,7 @@
   const $ = (id) => document.getElementById(id);
   const el = {
     form: $("rd-form"), statline: $("rd-statline"), k: $("rd-k"), kReset: $("rd-k-reset"), kHint: $("rd-k-hint"),
+    exactField: $("rd-exact-field"), exactOn: $("rd-exact-on"), exact: $("rd-exact"), exactOut: $("rd-exact-out"), exactWrap: $("rd-exact-wrap"), exactHint: $("rd-exact-hint"),
     curveField: $("rd-curve-field"), rangeNote: $("rd-curve-range-note"), targetField: $("rd-target-field"), target: $("rd-target"), targetOut: $("rd-target-out"), targetOf: $("rd-target-of"),
     marginField: $("rd-margin-field"), margin: $("rd-margin"), marginOut: $("rd-margin-out"), marginLabel: $("rd-margin-label"), marginHint: $("rd-margin-hint"),
     tol: $("rd-tol"), county: $("rd-county"), countyHint: $("rd-county-hint"), effort: $("rd-effort"), seed: $("rd-seed"), seedClear: $("rd-seed-clear"),
@@ -290,6 +291,10 @@
     if (+el.target.value > k) el.target.value = k;
     if (!el.target.dataset.touched) el.target.value = Math.round(k * S.D.share);
     syncTarget();
+    el.exact.max = k;
+    if (+el.exact.value > k) el.exact.value = k;
+    if (!el.exact.dataset.touched) el.exact.value = Math.round(k * (mode() === "liftR" ? 1 - S.D.share : S.D.share));
+    syncExact();
     // show the tolerance in people
     for (const o of el.tol.options) {
       if (o.value === "exact") continue;
@@ -304,8 +309,17 @@
     el.targetOut.textContent = d + " D – " + (k - d) + " R";
     el.targetOf.textContent = "of " + k;
   }
+  // exact seat split for the lift modes: the favored party's seats
+  function syncExact() {
+    const k = +el.exact.max, v = +el.exact.value, R = mode() === "liftR";
+    el.exactOut.textContent = R ? (k - v) + " D – " + v + " R" : v + " D – " + (k - v) + " R";
+    el.exactWrap.hidden = el.exactHint.hidden = !el.exactOn.checked;
+  }
   function syncMode() {
     const m = mode();
+    el.exactField.hidden = m !== "liftD" && m !== "liftR";
+    if (S.D && !el.exact.dataset.touched) el.exact.value = Math.round(+el.exact.max * (m === "liftR" ? 1 - S.D.share : S.D.share));
+    syncExact();
     el.targetField.hidden = m !== "target";
     el.curveField.hidden = m !== "proportional";
     el.marginField.hidden = m === "neutral" || m === "proportional";
@@ -353,6 +367,7 @@
       tol: el.tol.value === "exact" ? (1.5 - 2e-6) / (S.D.pop / k) : +el.tol.value,
       exactPop: el.tol.value === "exact",
       targetD: Math.min(k, +el.target.value),
+      exactSeats: (m === "liftD" || m === "liftR") && el.exactOn.checked ? Math.min(k, +el.exact.value) : null,
       margin: m === "competitive" || m === "proportional" ? 0 : +el.margin.value,
       band: m === "competitive" ? +el.margin.value : 5,
       countyWeight: el.county.value === "required" ? 1.5 : +el.county.value,
@@ -479,7 +494,7 @@
     let s;
     if (m === "maxD") s = r.seats.safeD + " Democratic seats" + (mg ? " (won by " + mg + "+)" : "");
     else if (m === "maxR") s = r.seats.safeR + " Republican seats" + (mg ? " (won by " + mg + "+)" : "");
-    else if ((m === "liftD" || m === "liftR") && r.gerry) s = r.gerry.wins + (m === "liftD" ? " Democratic" : " Republican") + (r.gerry.floor > 0 ? " seats won by " + r.gerry.floor + "+" : " wins") + ", weakest " + (m === "liftD" ? "D+" : "R+") + (r.gerry.wins ? r.gerry.margins[r.gerry.wins - 1] : 0).toFixed(1);
+    else if ((m === "liftD" || m === "liftR") && r.gerry) s = r.gerry.wins + (m === "liftD" ? " Democratic" : " Republican") + (r.gerry.floor > 0 && r.gerry.exact == null ? " seats won by " + r.gerry.floor + "+" : " wins") + ", weakest " + (m === "liftD" ? "D+" : "R+") + (r.gerry.wins ? r.gerry.margins[r.gerry.wins - 1] : 0).toFixed(1);
     else if (m === "competitive") s = r.seats.comp + " competitive seats";
     else s = r.seats.winD + " D – " + (k - r.seats.winD) + " R";
     if (m === "proportional") s += ", " + curveGap(r).toFixed(1) + " seats off the 1-for-1 line";
@@ -776,7 +791,8 @@
     if (g.lift) {
       const weakest = g.wins ? g.margins[g.wins - 1] : 0, rest = g.margins.slice(g.wins);
       const chips = rest.slice(0, 60).map((m) => '<span class="rd-chip">' + fmtM(m) + "</span>").join("");
-      return '<div class="rd-tiers"><div class="rd-tier"><span>' + (g.floor > 0 ? "Won by " + g.floor + "+" : "Wins") + "</span><strong>" + fmt(g.wins) + '</strong></div><div class="rd-tier"><span>Weakest win</span><strong>' + (g.wins ? fmtM(weakest) : "–") + "</strong></div></div>" +
+      return '<div class="rd-tiers"><div class="rd-tier"><span>' + (g.exact != null ? "Wins (exact " + g.exact + ")" : g.floor > 0 ? "Won by " + g.floor + "+" : "Wins") + "</span><strong>" + fmt(g.wins) + "</strong></div>" +
+        (g.exact != null && g.floor > 0 ? '<div class="rd-tier"><span>Won by ' + g.floor + "+</span><strong>" + fmt(g.safe) + "</strong></div>" : "") + '<div class="rd-tier"><span>Weakest win</span><strong>' + (g.wins ? fmtM(weakest) : "–") + "</strong></div></div>" +
         (rest.length ? '<div class="rd-chips"><span class="rd-chips-l">Other districts:</span>' + chips + "</div>" : "");
     }
     const boxes = ['<div class="rd-tier"><span>Won by ' + g.floor + "+</span><strong>" + fmt(g.safe) + "</strong></div>"];
@@ -974,6 +990,7 @@
     }
     if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
     if (o.minMajority) settings[o.majorityRule === "majority" ? "targetMajorityDistricts" : "targetPluralityDistricts"] = { white: o.minMajority.W, black: o.minMajority.B, hispanic: o.minMajority.H, asian: o.minMajority.A };
+    if ((m === "liftD" || m === "liftR") && o.exactSeats != null) settings.exactSeatsForParty = o.exactSeats;
     if (m === "liftD" || m === "liftR") settings.weakestWinMarginPoints = r.gerry && r.gerry.wins ? round(r.gerry.margins[r.gerry.wins - 1], 2) : null;
     else if (m === "target") settings.safeSeatMarginPoints = o.margin;
     if (m === "competitive") settings.tossUpRangePoints = o.band;
@@ -1062,6 +1079,8 @@
   const syncMinpp = () => { const v = +el.minpp.value; el.minppOut.textContent = v.toFixed(2) + " · " + minppWords(v); };
   el.minpp.addEventListener("input", syncMinpp);
   for (const r of el.form.elements.majrule) r.addEventListener("change", syncMajRule);
+  el.exactOn.addEventListener("change", syncExact);
+  el.exact.addEventListener("input", () => { el.exact.dataset.touched = "1"; syncExact(); });
   syncMinpp();
   const syncCountyHint = () => { el.countyHint.hidden = el.county.value !== "required"; };
   el.county.addEventListener("change", syncCountyHint);
