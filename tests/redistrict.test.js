@@ -159,12 +159,13 @@ test("two-stage pipeline (groups, then units) keeps the seat result and contigui
   assert.ok(r.maxDev <= 0.01 + 1e-9, String(r.maxDev));
 });
 
-// seats away from a 1-for-1 seats-votes line, averaged over uniform swings of -10..+10 points
+// seats away from a 1-for-1 seats-votes line, averaged over statewide shifts of -10..+10
+// points under a proportional swing (Harris votes x v/V, Trump votes x (1-v)/(1-V))
 function seatGap(r) {
-  const sh = r.districts.map((d) => d.share);
+  const sh = r.districts.map((d) => d.share), V = r.stateShare;
   let g = 0, m = 0;
   for (let i = -100; i <= 100; i++) {
-    const x = i / 1000, seats = sh.filter((s) => s + x > 0.5).length;
+    const x = i / 1000, v = V + x, seats = sh.filter((s) => s * v / V > (1 - s) * (1 - v) / (1 - V)).length;
     g += Math.abs(seats - Math.round(r.k * (r.stateShare + x))); m++;
   }
   return g / m;

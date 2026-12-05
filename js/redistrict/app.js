@@ -774,7 +774,7 @@
     const cg = curveGap(r);
     tiles.push(tile("Seats–votes curve", cg.toFixed(1) + " seats off",
       wholeCurve() ? "Average gap from the 1-for-1 line (each point of vote = one point of seats) over every statewide vote share from 0% to 100%." :
-        rangeCurve() ? "Average gap from the 1-for-1 line (each point of vote = one point of seats) over statewide margins from " + marginLabel(rangeWindow(r.stateShare).lo) + " to " + marginLabel(rangeWindow(r.stateShare).hi) + " (±20 margin points around the state's lean in a tied national vote)." : "Average gap from the 1-for-1 line (each point of vote = one point of seats) over uniform swings of up to 10 points either way.", S.opts.mode === "proportional" && cg < 0.5 ? "is-good" : ""));
+        rangeCurve() ? "Average gap from the 1-for-1 line (each point of vote = one point of seats) over statewide margins from " + marginLabel(rangeWindow(r.stateShare).lo) + " to " + marginLabel(rangeWindow(r.stateShare).hi) + " (±20 margin points around the state's lean in a tied national vote)." : "Average gap from the 1-for-1 line (each point of vote = one point of seats) over statewide shifts of up to 10 points either way (proportional swing).", S.opts.mode === "proportional" && cg < 0.5 ? "is-good" : ""));
     tiles.push(tile("Mean–median", (Math.abs(mm) < 0.0005 ? "0" : (100 * Math.abs(mm)).toFixed(1) + " pts " + (mm < 0 ? "R" : "D")), "Gap between the median and average district. Near 0 is symmetric."));
     el.tiles.innerHTML = tiles.join("");
 
@@ -808,7 +808,8 @@
     const W = Math.max(280, Math.round(el.chart.clientWidth || 720)), H = W < 520 ? 200 : 240, padL = 40, padR = 10, padT = 10, padB = 24;
     const iw = W - padL - padR, ih = H - padT - padB;
     // proportional maps: the evenly spaced spots that give a 1-for-1 seats-votes curve
-    const targets = S.opts.mode === "proportional" ? ds.map((d, i) => Math.min(1, Math.max(0, r.stateShare - 0.5 + (i + 0.5) / k))) : null;
+    // (district i, weakest first, should flip at a statewide share of 1 - (i + 1/2) / k under a proportional swing)
+    const targets = S.opts.mode === "proportional" ? ds.map((d, i) => { const f = 1 - (i + 0.5) / k, V = r.stateShare; return 1 / (1 + ((1 - V) / V) * (f / (1 - f))); }) : null;
     const tMin = targets ? targets[0] : 1, tMax = targets ? targets[k - 1] : 0;
     const lo = Math.max(0, Math.min(0.2, Math.floor(Math.min(ds[0].share, tMin) * 10) / 10)), hi = Math.min(1, Math.max(0.8, Math.ceil(Math.max(ds[k - 1].share, tMax) * 10) / 10));
     const y = (v) => padT + ih - ((v - lo) / (hi - lo)) * ih;
@@ -847,9 +848,15 @@
     }
   }
 
-  // ---------- seats-votes curve (uniform swing) ----------
-  // Every district's Harris share moves by the same x; the statewide share moves by x too.
-  function seatsAt(sh, x) { let n = 0; for (let i = 0; i < sh.length; i++) if (sh[i] + x > 0.5) n++; return n; }
+  // ---------- seats-votes curve (proportional swing) ----------
+  // To move the statewide Harris share from V (2024) to v, every block's Harris votes
+  // are multiplied by v/V and its Trump votes by (1-v)/(1-V). A district with share s
+  // then flips to Harris once the statewide share passes flipAt(s, V).
+  function flipAt(s, V) { const c = Math.min(1 - 1e-9, Math.max(1e-9, s)); return 1 / (1 + ((1 - V) / V) * (c / (1 - c))); }
+  // a district's Harris share once the statewide share is v
+  function shareAt(s, V, v) { const a = s * v / V, b = (1 - s) * (1 - v) / (1 - V); return a + b > 0 ? a / (a + b) : 0.5; }
+  // Harris seats with the statewide share moved by x from the 2024 result
+  function seatsAt(sh, x, V) { let n = 0; for (let i = 0; i < sh.length; i++) if (flipAt(sh[i], V) < V + x) n++; return n; }
   // average seats away from the 1-for-1 line: over swings of -10..+10 points, or,
   // for the whole-line option, over every statewide vote share from 0% to 100%
   function wholeCurve() { return S.opts && S.opts.mode === "proportional" && S.opts.curve === "whole"; }
@@ -871,9 +878,9 @@
     let g = 0, m = 0;
     if (wholeCurve() || rangeCurve()) {
       const w = wholeCurve() ? { lo: 0, hi: 1 } : rangeWindow(V);
-      for (let v = w.lo; v <= w.hi + 1e-9; v += 0.001) { g += Math.abs(seatsAt(sh, v - V) - Math.round(k * v)); m++; }
+      for (let v = w.lo; v <= w.hi + 1e-9; v += 0.001) { g += Math.abs(seatsAt(sh, v - V, V) - Math.round(k * v)); m++; }
     } else {
-      for (let i = -100; i <= 100; i++) { const x = i / 1000; g += Math.abs(seatsAt(sh, x) - Math.round(k * Math.min(1, Math.max(0, V + x)))); m++; }
+      for (let i = -100; i <= 100; i++) { const x = i / 1000; g += Math.abs(seatsAt(sh, x, V) - Math.round(k * Math.min(1, Math.max(0, V + x)))); m++; }
     }
     return g / m;
   }
@@ -884,7 +891,7 @@
     const rw = rangeCurve() ? rangeWindow(V) : null;
     const x0 = wholeCurve() ? 0 : rw ? Math.max(0, rw.lo - 0.05) : Math.max(0, V - 0.25), x1 = wholeCurve() ? 1 : rw ? Math.min(1, rw.hi + 0.05) : Math.min(1, V + 0.25);
     const X = (v) => padL + ((v - x0) / (x1 - x0)) * iw, Y = (n) => padT + ih - (n / k) * ih;
-    let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Democratic seats under a uniform swing, against a 1-for-1 line">';
+    let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Democratic seats under a proportional swing, against a 1-for-1 line">';
     // the range option: shade the vote shares that are scored
     if (rw) s += '<rect class="rd-sv-window" x="' + X(rw.lo).toFixed(1) + '" y="' + padT + '" width="' + (X(rw.hi) - X(rw.lo)).toFixed(1) + '" height="' + ih + '"/>';
     el.svLegendWindow.hidden = !rw;
@@ -899,9 +906,9 @@
       s += '<line class="rd-grid' + (Math.abs(v - 0.5) < 1e-9 ? " rd-grid-50" : "") + '" x1="' + xx + '" x2="' + xx + '" y1="' + padT + '" y2="' + (padT + ih) + '"/><text class="rd-axis" x="' + xx + '" y="' + (H - 8) + '" text-anchor="middle">' + Math.round(v * 100) + "%</text>";
     }
     s += '<line class="rd-sv-ideal" x1="' + X(x0).toFixed(1) + '" y1="' + Y(k * x0).toFixed(1) + '" x2="' + X(x1).toFixed(1) + '" y2="' + Y(k * x1).toFixed(1) + '"/>';
-    // step line: district d flips to Harris once the statewide share passes V + 0.5 - share
-    const flips = sh.map((x) => V + 0.5 - x).filter((f) => f > x0 && f < x1).sort((a, b) => a - b);
-    let n = seatsAt(sh, x0 - V), pts = X(x0).toFixed(1) + "," + Y(n).toFixed(1);
+    // step line: district d flips to Harris once the statewide share passes flipAt(share)
+    const flips = sh.map((x) => flipAt(x, V)).filter((f) => f > x0 && f < x1).sort((a, b) => a - b);
+    let n = seatsAt(sh, x0 - V, V), pts = X(x0).toFixed(1) + "," + Y(n).toFixed(1);
     for (const f of flips) { const xx = X(f).toFixed(1); pts += " " + xx + "," + Y(n).toFixed(1); n++; pts += " " + xx + "," + Y(n).toFixed(1); }
     pts += " " + X(x1).toFixed(1) + "," + Y(n).toFixed(1);
     s += '<polyline class="rd-sv-line" points="' + pts + '"/>';
@@ -917,9 +924,9 @@
       const px = (e.clientX - b.left) / sc;
       const v = Math.min(x1, Math.max(x0, x0 + ((px - padL) / iw) * (x1 - x0))), x = v - V;
       cross.setAttribute("x1", X(v).toFixed(1)); cross.setAttribute("x2", X(v).toFixed(1)); cross.setAttribute("visibility", "visible");
-      const seats = seatsAt(sh, x), sw = 100 * x;
+      const seats = seatsAt(sh, x, V), sw = 100 * x;
       tip.innerHTML = '<div class="rd-tip-h">Harris ' + pct(v) + " statewide</div>" +
-        '<div class="mono small muted">' + (Math.abs(sw) < 0.05 ? "2024 result" : "Swing of " + Math.abs(sw).toFixed(1) + " pts toward " + (sw > 0 ? "Harris" : "Trump")) + "</div>" +
+        '<div class="mono small muted">' + (Math.abs(sw) < 0.05 ? "2024 result" : "Harris votes ×" + (v / V).toFixed(2) + ", Trump votes ×" + ((1 - v) / (1 - V)).toFixed(2) + " everywhere") + "</div>" +
         '<div class="mono small">This map: ' + seats + " D, " + (k - seats) + " R</div>" +
         '<div class="mono small">1-for-1 line: ' + (k * v).toFixed(1) + " D</div>";
       tip.hidden = false;

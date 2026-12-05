@@ -259,11 +259,10 @@
       if (mode === "target") { needD = Math.max(0, Math.min(k, opts.targetD | 0)); needR = k - needD; }
       if (mode === "proportional") { needD = Math.round(k * stateShare); needR = k - needD; }
       // Proportional maps: the goal is the seats-votes curve itself. The search bends
-      // it toward the 1-for-1 line (no seat count is forced), so under a uniform swing each
+      // it toward the 1-for-1 line (no seat count is forced), so under a proportional swing each
       // extra point of vote share gives a party about one more point of seats. That
-      // needs the sorted district shares spread evenly, 1/k apart, centered on the
-      // statewide share: district i (weakest D first) should sit at
-      //   stateShare - 1/2 + (i + 1/2) / k.
+      // needs district i (weakest D first) to flip at a statewide share of
+      // 1 - (i + 1/2) / k (see flipX below).
       // fairness = average (weighted) distance from those spots, in points. Later phases may
       // not let it grow by more than FAIR_SLACK.
       const isProp = mode === "proportional";
@@ -355,8 +354,14 @@
       const changed = new Int32Array(n);
 
       function share(d) { const t = dDem[d] + dRep[d]; return t > 0 ? dDem[d] / t : 0.5; }
-      // Three ways to score the curve (opts.curve). x is the uniform swing from the
-      // 2024 result (statewide share = stateShare + x):
+      // The curve uses a proportional swing: to move the statewide Harris share from
+      // V (2024) to t, every block's Harris votes are multiplied by t/V and its Trump
+      // votes by (1-t)/(1-V). The same factors apply to every district's totals, so a
+      // district with share s flips to Harris once the statewide share passes
+      //   flip(s) = 1 / (1 + ((1-V)/V) * (s/(1-s)))
+      // (a district like the state flips at 50%; one at 50% flips at V).
+      // x below is the change in the statewide share (statewide share = V + x).
+      // Three ways to score the curve (opts.curve):
       //  "weighted" (default): centered on the 2024 vote; swings within 10 points
       //    count fully, 10-25 points half (beyond that, only the small spot term, at
       //    a fifth). Small swings are the likely ones, and the far ends of the line
@@ -374,17 +379,22 @@
         const c0 = opts.curveShift == null ? 0.5 - US2024_SHARE : opts.curveShift, half = opts.curveHalf == null ? 0.1 : opts.curveHalf;
         xLo = Math.max(-stateShare, c0 - half); xHi = Math.min(1 - stateShare, c0 + half); XIN = 2;
       } else { xLo = Math.max(-0.25, -stateShare); xHi = Math.min(0.25, 1 - stateShare); XIN = 0.1; }
-      // the spot term, in the same units: y = share - 0.5 (a district flips at swing -y)
+      // the spot term, in the same units: y = minus the shift at which a district flips
       function swingW(y) {
         if (curveMode === "whole") return y;
         if (curveMode === "range") return Math.min(-xLo, Math.max(-xHi, y)); // spots past the range just need to be past it
         const a = Math.abs(y), w = a <= 0.1 ? a : a <= 0.25 ? 0.1 + 0.5 * (a - 0.1) : 0.175 + 0.2 * (a - 0.25);
         return y < 0 ? -w : w;
       }
+      const oddsV = (1 - stateShare) / Math.max(1e-9, stateShare);
+      // statewide shift at which a district with share s flips to Harris
+      function flipX(s) { const c = Math.min(1 - 1e-9, Math.max(1e-9, s)); return 1 / (1 + oddsV * (c / (1 - c))) - stateShare; }
+      // spot for district i (weakest Harris district first): it should flip at a
+      // statewide share of 1 - (i + 1/2) / k, so seats track the 1-for-1 line
       const curveTarget = new Float64Array(k);
-      for (let i = 0; i < k; i++) curveTarget[i] = swingW(Math.min(1, Math.max(0, stateShare - 0.5 + (i + 0.5) / k)) - 0.5);
+      for (let i = 0; i < k; i++) curveTarget[i] = swingW(stateShare - (1 - (i + 0.5) / k));
       // The score is mostly the gap you see on the seats-votes chart: the area between
-      // the map's seat curve (uniform swing) and the 1-for-1 line over that range
+      // the map's seat curve (proportional swing) and the 1-for-1 line over that range
       // (weighted as above), as an average share of seats, in points. A small part is
       // the distance of each district from its spot, which also steers districts
       // whose flip point is outside the range.
@@ -411,13 +421,13 @@
       function fairness() {
         sortBuf.set(shares); sortBuf.sort();
         let e = 0;
-        for (let i = 0; i < k; i++) e += Math.abs(swingW(sortBuf[i] - 0.5) - curveTarget[i]);
+        for (let i = 0; i < k; i++) e += Math.abs(swingW(-flipX(sortBuf[i])) - curveTarget[i]);
         // seats at the left edge, then step up at each district's flip point
         let c = 0;
-        for (let i = 0; i < k; i++) if (sortBuf[i] > 0.5 - xLo) c++;
+        for (let i = 0; i < k; i++) if (flipX(sortBuf[i]) < xLo) c++;
         let x = xLo, area = 0;
         for (let j = k - 1; j >= 0; j--) {
-          const b = 0.5 - sortBuf[j];
+          const b = flipX(sortBuf[j]);
           if (b <= xLo) continue;
           if (b >= xHi) break;
           area += gapPiece(c, x, b); c++; x = b;
