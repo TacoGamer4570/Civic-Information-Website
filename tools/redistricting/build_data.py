@@ -15,7 +15,7 @@ For each state this script:
 
 Usage:
   pip install shapely pyproj numpy scipy geopandas rasterio
-  python3 tools/redistricting/build_data.py [TX CA PA VA NC FL MI OH GA NV WI AZ NY IL MN CO OR WA NH MD MA NJ TN IN MO SC AL MT KY LA IA WV NM MS] [--cache DIR]
+  python3 tools/redistricting/build_data.py [TX CA PA VA NC FL MI OH GA NV WI AZ NY IL MN CO OR WA NH MD MA NJ TN IN MO SC AL MT KY LA IA WV NM MS AR CT HI ID KS ME NE RI UT] [--cache DIR]
 
 Downloads (~1.8 GB) are cached in --cache (default .cache/redistricting).
 """
@@ -70,6 +70,17 @@ STATES = {
     "WV": {"fips": "54", "name": "West Virginia", "seats": 2, "pl": "West_Virginia"},
     "NM": {"fips": "35", "name": "New Mexico", "seats": 3, "pl": "New_Mexico"},
     "MS": {"fips": "28", "name": "Mississippi", "seats": 4, "pl": "Mississippi"},
+    "AR": {"fips": "05", "name": "Arkansas", "seats": 4, "pl": "Arkansas"},
+    "CT": {"fips": "09", "name": "Connecticut", "seats": 5, "pl": "Connecticut"},
+    # Hawaii: drop the uninhabited Northwestern Hawaiian Islands (a 2,400 km chain west
+    # of Kauai and Niihau) and use Hawaii's own equal-area projection
+    "HI": {"fips": "15", "name": "Hawaii", "seats": 2, "pl": "Hawaii", "crs": "ESRI:102007", "lon_min": -160.5},
+    "ID": {"fips": "16", "name": "Idaho", "seats": 2, "pl": "Idaho"},
+    "KS": {"fips": "20", "name": "Kansas", "seats": 4, "pl": "Kansas"},
+    "ME": {"fips": "23", "name": "Maine", "seats": 2, "pl": "Maine"},
+    "NE": {"fips": "31", "name": "Nebraska", "seats": 3, "pl": "Nebraska"},
+    "RI": {"fips": "44", "name": "Rhode Island", "seats": 2, "pl": "Rhode_Island"},
+    "UT": {"fips": "49", "name": "Utah", "seats": 4, "pl": "Utah"},
 }
 NYT_URL = "https://int.nyt.com/newsgraphics/elections/map-data/2024/national/{st}-precincts-with-results.topojson.gz"
 PL_URL = ("https://www2.census.gov/programs-surveys/decennial/2020/data/"
@@ -79,7 +90,7 @@ BLOCK_URL = "https://www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/tl_2020_{fip
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_DIR = os.path.join(ROOT, "data", "redistricting")
 
-TO_ALBERS = Transformer.from_crs("EPSG:4326", "EPSG:5070", always_xy=True)  # meters
+TO_ALBERS = Transformer.from_crs("EPSG:4326", "EPSG:5070", always_xy=True)  # meters (set per state in build)
 OVERVIEW_PX = 2048   # long side of the overview id image
 DETAIL = 4           # detail images are DETAIL x the overview resolution
 TILE = 512           # detail tile size in pixels
@@ -175,6 +186,12 @@ def load_blocks(cache, st, meta):
     path = fetch(BLOCK_URL.format(fips=meta["fips"]), os.path.join(cache, f"tl_2020_{meta['fips']}_tabblock20.zip"))
     cols = ["GEOID20", "COUNTYFP20", "TRACTCE20", "BLOCKCE20", "POP20", "INTPTLAT20", "INTPTLON20", "ALAND20"]
     g = gpd.read_file(path, engine="pyogrio", columns=cols)
+    if "lon_min" in meta:
+        far = g.INTPTLON20.astype(float).values < meta["lon_min"]
+        dropped = int(g.POP20.values[far].sum())
+        assert dropped == 0, f"{dropped} people live in the blocks west of {meta['lon_min']}"
+        log(f"  dropping {int(far.sum()):,} uninhabited blocks west of longitude {meta['lon_min']}")
+        g = g[~far]
     return g.sort_values("GEOID20").reset_index(drop=True)
 
 
@@ -344,7 +361,9 @@ def rasterize(geo_proj, n, bbox, px_size, shape):
 
 
 def build(st, cache):
+    global TO_ALBERS
     meta = STATES[st]
+    TO_ALBERS = Transformer.from_crs("EPSG:4326", meta.get("crs", "EPSG:5070"), always_xy=True)
     t0 = time.time()
     log(f"[{st}] reading census blocks")
     blocks = load_blocks(cache, st, meta)

@@ -321,6 +321,15 @@ const EXPECT = {
   WV: { pop: 1793716, seats: 2, share: 0.2866 },
   NM: { pop: 2117522, seats: 3, share: 0.5307 },
   MS: { pop: 2961279, seats: 4, share: 0.3842 },
+  AR: { pop: 3011524, seats: 4, share: 0.3434 },
+  CT: { pop: 3605944, seats: 5, share: 0.5738 },
+  HI: { pop: 1455271, seats: 2, share: 0.6178 },
+  ID: { pop: 1839106, seats: 2, share: 0.3125 },
+  KS: { pop: 2937880, seats: 4, share: 0.4179 },
+  ME: { pop: 1362359, seats: 2, share: 0.5354 },
+  NE: { pop: 1961504, seats: 3, share: 0.3962 },
+  RI: { pop: 1097379, seats: 2, share: 0.5708 },
+  UT: { pop: 3271616, seats: 4, share: 0.3889 },
 };
 const loaded = {};
 for (const st of Object.keys(EXPECT)) {

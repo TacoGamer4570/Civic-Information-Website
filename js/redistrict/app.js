@@ -16,6 +16,9 @@
     KY: { name: "Kentucky", seats: 6 }, LA: { name: "Louisiana", seats: 6 }, IA: { name: "Iowa", seats: 4 },
     WV: { name: "West Virginia", seats: 2 }, NM: { name: "New Mexico", seats: 3 },
     MS: { name: "Mississippi", seats: 4 },
+    CT: { name: "Connecticut", seats: 5 }, AR: { name: "Arkansas", seats: 4 }, KS: { name: "Kansas", seats: 4 },
+    UT: { name: "Utah", seats: 4 }, NE: { name: "Nebraska", seats: 3 }, HI: { name: "Hawaii", seats: 2 },
+    ID: { name: "Idaho", seats: 2 }, ME: { name: "Maine", seats: 2 }, RI: { name: "Rhode Island", seats: 2 },
   };
   // steps for the partisan search; polishing steps per precinct (first stage) and per block (second stage)
   const EFFORT = {
