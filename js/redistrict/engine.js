@@ -123,6 +123,17 @@
     // 2024 US popular vote, two-party (certified): Harris 75,017,613, Trump 77,302,580
     const US2024 = { dem: 75017613, rep: 77302580 };
     const US2024_SHARE = US2024.dem / (US2024.dem + US2024.rep);
+    // national two-party vote for each election (official totals), for the curve's
+    // national adjustment; the composite averages the votes, like the blocks
+    const US_VOTES = {
+      2000: [50999897, 50456002], 2004: [59028444, 62040610], 2008: [69498516, 59948323],
+      2012: [65915795, 60933504], 2016: [65853514, 62984828], 2020: [81283501, 74223975], 2024: [US2024.dem, US2024.rep],
+    };
+    function usShare(key) {
+      if (key === "composite") { let d = 0, r = 0; for (const v of Object.values(US_VOTES)) { d += v[0]; r += v[1]; } return d / (d + r); }
+      const v = US_VOTES[key] || US_VOTES[2024];
+      return v[0] / (v[0] + v[1]);
+    }
     const SEARCH_CAP = 1000; // max units explored when checking a flip keeps a district connected
 
     // ---------- engine ----------
@@ -2551,18 +2562,63 @@
     // the links in meta.landBridges. Each water block is attached to a nearby land
     // block (`attach`) so it can be shown and exported with that block's district.
     const THIN_M = 30;
-    function prepareGraph(meta, A) {
-      const n = meta.n, np = meta.precincts.id.length;
-      const water = A.water || new Uint8Array(n);
-      const wsum = new Float64Array(np);
-      for (let u = 0; u < n; u++) wsum[A.precinct[u]] += A.weight[u];
-      const bdem = new Float64Array(n), brep = new Float64Array(n);
+    // block votes from precinct results: each precinct's votes split by block weight
+    function precinctVotes(n, prec, weight, pdem, prep, extra) {
+      const wsum = new Float64Array(pdem.length);
+      for (let u = 0; u < n; u++) if (prec[u] >= 0) wsum[prec[u]] += weight[u];
+      const dem = new Float64Array(n), rep = new Float64Array(n);
       for (let u = 0; u < n; u++) {
-        const p = A.precinct[u], f = wsum[p] > 0 ? A.weight[u] / wsum[p] : 0;
-        bdem[u] = meta.precincts.dem[p] * f; brep[u] = meta.precincts.rep[p] * f;
+        const p = prec[u];
+        if (p < 0) continue;
+        const f = wsum[p] > 0 ? weight[u] / wsum[p] : 0;
+        dem[u] = pdem[p] * f; rep[u] = prep[p] * f;
       }
-      const x = meta.extraVotes;
-      if (x) for (let i = 0; i < x.block.length; i++) { bdem[x.block[i]] += x.dem[i]; brep[x.block[i]] += x.rep[i]; }
+      if (extra) for (let i = 0; i < extra.block.length; i++) { dem[extra.block[i]] += extra.dem[i]; rep[extra.block[i]] += extra.rep[i]; }
+      return { dem, rep };
+    }
+    // Block votes for one election (meta.elections: "2024", "2020", ... or "composite").
+    // 2024 and 2020 come from precinct results. County-based years (and 2020 counties
+    // filled from county results) scale each block's 2024 votes by its county's two
+    // factors, one per party (a proportional swing that makes each county total exact);
+    // counties in `perWeight` had no 2024 votes of a party to scale, so their factors
+    // apply to block weight instead. "composite" averages every election, block by block.
+    function electionVotes(meta, A, key) {
+      const n = meta.n;
+      const base = precinctVotes(n, A.precinct, A.weight, meta.precincts.dem, meta.precincts.rep, meta.extraVotes);
+      const E = meta.elections;
+      if (!key || key === "2024" || !E) return base;
+      if (key === "composite") {
+        const keys = Object.keys(E), dem = new Float64Array(n), rep = new Float64Array(n);
+        for (const y of keys) { const v = electionVotes(meta, A, y); for (let u = 0; u < n; u++) { dem[u] += v.dem[u]; rep[u] += v.rep[u]; } }
+        for (let u = 0; u < n; u++) { dem[u] /= keys.length; rep[u] /= keys.length; }
+        return { dem, rep };
+      }
+      const e = E[key];
+      if (!e) return base;
+      const scaled = (out, factors, only) => {
+        const pw = new Set(e.perWeight || []);
+        for (let u = 0; u < n; u++) {
+          const c = A.county[u], f = only ? only[c] : factors[c];
+          if (!f) continue;
+          const bd = pw.has(c) ? A.weight[u] : base.dem[u], br = pw.has(c) ? A.weight[u] : base.rep[u];
+          out.dem[u] = bd * f[0]; out.rep[u] = br * f[1];
+        }
+        return out;
+      };
+      if (e.method === "county") return scaled({ dem: new Float64Array(n), rep: new Float64Array(n) }, e.factors, null);
+      const v = precinctVotes(n, A["precinct" + key], A.weight, e.precincts.dem, e.precincts.rep, e.extraVotes);
+      return e.fill ? scaled(v, null, e.fill) : v;
+    }
+    // list of elections in a state file, newest first, with candidate names
+    function electionList(meta) {
+      const E = meta.elections || { 2024: { dem: "Harris", rep: "Trump" } };
+      return Object.keys(E).sort().reverse().map((y) => ({ key: y, dem: E[y].dem, rep: E[y].rep, method: E[y].method || "precinct", source: E[y].source || "" }));
+    }
+    function prepareGraph(meta, A, votes) {
+      const n = meta.n;
+      const water = A.water || new Uint8Array(n);
+      const v0 = votes || electionVotes(meta, A, "2024");
+      const bdem = v0.dem, brep = v0.rep;
       // all block edges
       const E = meta.nEdges, au = new Int32Array(E), av = new Int32Array(E);
       let e = 0;
@@ -2844,7 +2900,7 @@
       };
     }
 
-    return { makeRng, buildGraph, aggregate, createEngine, createPipeline, createEndless, prepareGraph, expandAssign, US2024, US2024_SHARE };
+    return { makeRng, buildGraph, aggregate, createEngine, createPipeline, createEndless, prepareGraph, electionVotes, electionList, usShare, US_VOTES, expandAssign, US2024, US2024_SHARE };
   }
 
   // Web Worker entry point. Stringified and run from a Blob URL, so it works from file:// too.

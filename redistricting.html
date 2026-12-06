@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=20261205b">
-  <link rel="stylesheet" href="css/redistrict.css?v=20261205b">
+  <link rel="stylesheet" href="css/styles.css?v=20261206a">
+  <link rel="stylesheet" href="css/redistrict.css?v=20261206a">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -30,7 +30,7 @@
 
   <main id="main" tabindex="-1">
     <section class="rd-hero">
-      <p class="eyebrow"><span class="sticker sticker-tilt">MCMC</span> <span class="mono small">2020 census blocks · 2024 presidential results</span></p>
+      <p class="eyebrow"><span class="sticker sticker-tilt">MCMC</span> <span class="mono small">2020 census blocks · presidential results 2000–2024</span></p>
       <h1>redistricting <span class="serif">simulator</span></h1>
       <p class="lede">Pick a state, a number of districts, and a goal. A Markov chain Monte Carlo algorithm reshapes the map one move at a time: it balances population, chases your partisan target, makes the districts compact, then refines every border down to individual census blocks. Every district is checked for contiguity.</p>
     </section>
@@ -88,6 +88,12 @@
         </fieldset>
 
         <div class="rd-field">
+          <label class="rd-label" for="rd-election">Election</label>
+          <select id="rd-election" aria-describedby="rd-election-hint"><option value="2024">2024 · Harris vs. Trump</option></select>
+          <p class="hint small muted" id="rd-election-hint">2024 precinct results, split to blocks by voting-age population.</p>
+        </div>
+
+        <div class="rd-field">
           <label class="rd-label" for="rd-k">Number of districts</label>
           <div class="rd-inline">
             <input type="number" id="rd-k" min="2" value="38" inputmode="numeric">
@@ -130,7 +136,7 @@
         <fieldset class="rd-field" id="rd-curve-field" hidden>
           <legend>Seats–votes line</legend>
           <div class="rd-goals" id="rd-curve">
-            <label class="rd-goal"><input type="radio" name="curve" value="weighted" checked><span><strong>Weighted around the 2024 vote</strong><small>Swings within 10 points of the 2024 result count most, up to 25 points half as much.</small></span></label>
+            <label class="rd-goal"><input type="radio" name="curve" value="weighted" checked><span><strong>Weighted around the actual vote</strong><small>Swings within 10 points of the selected election's result count most, up to 25 points half as much.</small></span></label>
             <label class="rd-goal"><input type="radio" name="curve" value="range"><span><strong>Evenly within ±20 margin points (national-adjusted)</strong><small id="rd-curve-range-note">Every statewide margin within 20 points of the state's 2024 margin, shifted to a tied national vote (the US was R+1.5), counts the same.</small></span></label>
             <label class="rd-goal"><input type="radio" name="curve" value="whole"><span><strong>Whole line equally</strong><small>Every vote share from 0% to 100% counts the same, including a 50/50 vote in a lopsided state.</small></span></label>
           </div>
@@ -142,7 +148,7 @@
             <input type="range" id="rd-margin" min="0" max="20" step="1" value="3">
             <output id="rd-margin-out" class="mono">3 pts</output>
           </div>
-          <p class="hint small muted" id="rd-margin-hint">A seat only counts if the winner leads by at least this much in the 2024 presidential vote.</p>
+          <p class="hint small muted" id="rd-margin-hint">A seat only counts if the winner leads by at least this much in the selected presidential vote.</p>
         </div>
 
         <div class="rd-field" id="rd-exact-field" hidden>
@@ -276,7 +282,7 @@
       </div>
       <div class="rd-tiles" id="rd-tiles"></div>
       <div class="card rd-chartcard">
-        <h3>District vote share <span class="muted small">2024 presidential, two-party, weakest to strongest Democratic district</span></h3>
+        <h3>District vote share <span class="muted small" id="rd-chart-sub">2024 presidential, two-party, weakest to strongest Democratic district</span></h3>
         <div class="rd-chart" id="rd-chart"></div>
         <div class="rd-chart-legend small"><span><span class="rd-sw rd-sw-d"></span> Harris won</span><span><span class="rd-sw rd-sw-r"></span> Trump won</span><span><span class="rd-sw rd-sw-line"></span> statewide Harris share</span><span id="rd-legend-target" hidden><span class="rd-sw rd-sw-target"></span> 1-for-1 spots</span></div>
       </div>
@@ -310,7 +316,7 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <p><strong>Data.</strong> 2024 presidential results by precinct from <a href="https://github.com/nytimes/presidential-precinct-map-2024" target="_blank" rel="noopener">The New York Times</a>. Population and census block shapes from the 2020 Census (P.L. 94-171 and TIGER/Line). Votes are reported by precinct, so each block's votes are estimated by splitting its precinct's result by voting-age population.</p>
+      <p><strong>Data.</strong> 2024 presidential results by precinct from <a href="https://github.com/nytimes/presidential-precinct-map-2024" target="_blank" rel="noopener">The New York Times</a>; 2020 by precinct from <a href="https://github.com/TheUpshot/presidential-precinct-map-2020" target="_blank" rel="noopener">The New York Times (The Upshot)</a>, with official county results from <a href="https://github.com/tonmcg/US_County_Level_Election_Results_08-24" target="_blank" rel="noopener">tonmcg/US_County_Level_Election_Results_08-24</a> where the precinct map has gaps; 2000–2016 official county results from the <a href="https://github.com/MEDSL/county-returns" target="_blank" rel="noopener">MIT Election Data and Science Lab</a>. Population and census block shapes from the 2020 Census (P.L. 94-171 and TIGER/Line). Votes are reported by precinct, so each block's votes are estimated by splitting its precinct's result by voting-age population.</p>
       <p class="mono small">This is a simulator. Real maps must also follow the Voting Rights Act and state law, which this tool doesn't model.</p>
     </div>
   </footer>
@@ -324,7 +330,7 @@
       <p>The map is made of 2020 Census blocks, the smallest areas the Census counts: from about 32,000 in New Hampshire to 669,000 in Texas. Each block carries:</p>
       <ul>
         <li><strong>Population</strong>, the exact 2020 Census count.</li>
-        <li><strong>Votes</strong> for Harris and Trump in 2024, estimated. Results are only reported by precinct, so each precinct's votes are split among its blocks by voting-age population.</li>
+        <li><strong>Votes</strong>, estimated, for the election you pick. <strong>2024</strong> and <strong>2020</strong> come from precinct results (The New York Times), split among each precinct's blocks by voting-age population; in 2020, counties the Times couldn't map (Alabama, Louisiana and Virginia entirely, and most of Kentucky and Missouri, where absentee votes were reported countywide) use their official county results instead, as below. <strong>2000–2016</strong> come from official county results (MIT Election Data and Science Lab): each county's votes are spread over its blocks with a proportional swing of the 2024 block estimates, so every block's 2024 Democratic votes are multiplied by one factor and its Republican votes by another, chosen so the county totals come out exact. Inside a county those years follow the 2024 pattern. <strong>Composite</strong> averages each block's Democratic and Republican votes over all seven elections.</li>
         <li><strong>Neighbors</strong>: the blocks it shares a border with, and how long that border is, straight from the Census's own map. Districts must be connected <em>over land</em>: a district can't hop across a bay, lake, or wide river. The only exception is land that water cuts off completely (islands, Michigan's Upper Peninsula, Virginia's Eastern Shore), which is linked across the water to any other land within 3 km (or, if there's none, to the nearest land). Water blocks follow the land next to them, and still count toward a district's shape. <em>Sliver</em> blocks (road and rail strips and other slivers under about 30 m wide on average) are too thin to see on the map, so they can't hold a district together: each one goes with the neighboring block it shares the most border with, and a district can't run along a sliver to connect two of its parts. A sliver only counts as a connection where it's the only land between two areas, such as a crossing over a river.</li>
       </ul>
 
@@ -372,15 +378,15 @@
       <h3>What it can't do</h3>
       <ul>
         <li>Block-level votes are estimates. Two blocks in the same precinct are assumed to vote alike.</li>
-        <li>"Seats" here mean who carried the district in the 2024 presidential race. Real House races differ.</li>
+        <li>"Seats" here mean who carried the district in the selected presidential race (or the composite). Real House races differ.</li>
         <li>It doesn't model the Voting Rights Act, communities of interest, or incumbents.</li>
         <li>Results vary run to run. That's the point of a random algorithm: try a few seeds.</li>
       </ul>
     </div>
   </dialog>
 
-  <script src="js/redistrict/engine.js?v=20261205b"></script>
-  <script src="js/redistrict/map.js?v=20261205b"></script>
-  <script src="js/redistrict/app.js?v=20261205b"></script>
+  <script src="js/redistrict/engine.js?v=20261206a"></script>
+  <script src="js/redistrict/map.js?v=20261206a"></script>
+  <script src="js/redistrict/app.js?v=20261206a"></script>
 </body>
 </html>

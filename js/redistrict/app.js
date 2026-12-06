@@ -46,6 +46,7 @@
   const $ = (id) => document.getElementById(id);
   const el = {
     form: $("rd-form"), statline: $("rd-statline"), k: $("rd-k"), kReset: $("rd-k-reset"), kHint: $("rd-k-hint"),
+    election: $("rd-election"), electionHint: $("rd-election-hint"), chartSub: $("rd-chart-sub"),
     exactField: $("rd-exact-field"), exactOn: $("rd-exact-on"), exact: $("rd-exact"), exactOut: $("rd-exact-out"), exactWrap: $("rd-exact-wrap"), exactHint: $("rd-exact-hint"),
     curveField: $("rd-curve-field"), rangeNote: $("rd-curve-range-note"), targetField: $("rd-target-field"), target: $("rd-target"), targetOut: $("rd-target-out"), targetOf: $("rd-target-of"),
     marginField: $("rd-margin-field"), margin: $("rd-margin"), marginOut: $("rd-margin-out"), marginLabel: $("rd-margin-label"), marginHint: $("rd-margin-hint"),
@@ -185,7 +186,7 @@
     el.statline.textContent = "Loading census blocks…";
     setStatus("idle", 0, "Loading " + STATES[st].name + "…");
     try {
-      if (!(window.REDISTRICT_DATA && window.REDISTRICT_DATA[st])) await loadScript("data/redistricting/" + st.toLowerCase() + ".js");
+      if (!(window.REDISTRICT_DATA && window.REDISTRICT_DATA[st])) await loadScript("data/redistricting/" + st.toLowerCase() + ".js?v=20261206a");
       if (S.st !== st) return;
       el.loading.innerHTML = '<span class="mono">unpacking…</span>';
       const meta = window.REDISTRICT_DATA[st];
@@ -201,22 +202,66 @@
     }
   }
 
+  // ---------- elections ----------
+  // names for the selected election ("composite" averages every election)
+  function cand() { return (S.D && S.D.cand) || { dem: "Harris", rep: "Trump", key: "2024", label: "2024" }; }
+  function fillElections(meta) {
+    const list = window.RedistrictEngine.electionList(meta);
+    el.election.innerHTML = list.map((e) => '<option value="' + e.key + '">' + e.key + " · " + escapeHtml(e.dem) + " vs. " + escapeHtml(e.rep) + (e.method === "county" ? " (county results)" : "") + "</option>").join("") +
+      (list.length > 1 ? '<option value="composite">Composite · average of all ' + list.length + "</option>" : "");
+    const want = S.election || "2024";
+    el.election.value = [...el.election.options].some((o) => o.value === want) ? want : "2024";
+  }
+  // block votes, the engine graph and the statewide numbers for the selected election
+  function applyElection() {
+    const D = S.D, meta = D.meta, A = D.A, RE = window.RedistrictEngine;
+    const key = el.election.value || "2024";
+    S.election = key;
+    const votes = RE.electionVotes(meta, A, key);
+    D.graph = RE.prepareGraph(meta, A, votes);
+    let dem = 0, rep = 0;
+    for (let u = 0; u < meta.n; u++) { dem += votes.dem[u]; rep += votes.rep[u]; }
+    D.share = dem / (dem + rep);
+    // lean of each block's area: its precinct in 2024 and 2020, its precinct's 2024
+    // pattern scaled to its county's result in county-based years
+    const bm = new Float32Array(meta.n);
+    for (let u = 0; u < meta.n; u++) { const t = votes.dem[u] + votes.rep[u]; bm[u] = t > 0 ? (100 * (votes.dem[u] - votes.rep[u])) / t : 0; }
+    D.bmargin = bm;
+    const list = RE.electionList(meta), e = list.find((x) => x.key === key);
+    D.cand = key === "composite" ? { dem: "Democratic", rep: "Republican", key, label: "Composite", method: "composite" } : { dem: e.dem, rep: e.rep, key, label: key, method: e.method };
+    el.electionHint.textContent = key === "composite"
+      ? "Each block's Democratic and Republican votes averaged over " + list.map((x) => x.key).sort().join(", ") + "."
+      : (e.source ? e.source.charAt(0).toUpperCase() + e.source.slice(1) + "." : "");
+    el.chartSub.textContent = (key === "composite" ? "Composite of " + list.length + " presidential elections" : key + " presidential") + ", two-party, weakest to strongest Democratic district";
+    syncRangeNote(meta.name, D.share);
+    const c = D.cand;
+    el.statline.innerHTML = "<strong>" + escapeHtml(meta.name) + "</strong>: " + fmt(meta.n) + " census blocks · " + fmt(D.pop) + " people<br>" + escapeHtml(c.label) + ": " + escapeHtml(c.dem) + " " + pct(D.share) + " · " + escapeHtml(c.rep) + " " + pct(1 - D.share) + " (two-party)";
+  }
+  function onElectionChange() {
+    if (!S.D) return;
+    // a new vote set means a new map: the one on screen was scored on the old votes
+    stopWorker();
+    S.assign = null; S.report = null; S.landAssign = null; S.liveAssign = null; S.liveReport = null; S.best = null;
+    el.results.hidden = true;
+    applyElection();
+    syncK();
+    syncApply();
+    setColorMode(demoOn() ? "demo" : "precinct");
+    setStatus("idle", 0, "Showing " + escapeHtml(cand().label === "Composite" ? "the composite" : cand().label + " results") + ". Pick your settings and press <strong>Draw the map</strong>.");
+  }
+
   function onData(st, meta, A, overview) {
-    const graph = window.RedistrictEngine.prepareGraph(meta, A);
-    let pop = 0, dem = 0, rep = 0, populated = 0;
+    let pop = 0, populated = 0;
     for (let u = 0; u < meta.n; u++) { pop += A.pop[u]; if (A.pop[u] > 0) populated++; }
-    for (let p = 0; p < meta.precincts.dem.length; p++) { dem += meta.precincts.dem[p]; rep += meta.precincts.rep[p]; }
     const np = meta.precincts.id.length;
-    const pmargin = new Float64Array(np);
-    for (let p = 0; p < np; p++) { const t = meta.precincts.dem[p] + meta.precincts.rep[p]; pmargin[p] = t > 0 ? (100 * (meta.precincts.dem[p] - meta.precincts.rep[p])) / t : 0; }
-    S.D = { meta, A, overview, raster: meta.raster, graph, n: meta.n, pop, populated, share: dem / (dem + rep), pmargin, np, colors: new Uint32Array(meta.n) };
+    S.D = { meta, A, overview, raster: meta.raster, graph: null, n: meta.n, pop, populated, share: 0.5, np, colors: new Uint32Array(meta.n) };
+    fillElections(meta);
+    applyElection();
     if (A.vap) {
       const t = { vap: 0, vapW: 0, vapB: 0, vapH: 0, vapA: 0 };
       for (let u = 0; u < meta.n; u++) { t.vap += A.vap[u]; t.vapW += A.vapW[u]; t.vapB += A.vapB[u]; t.vapH += A.vapH[u]; t.vapA += A.vapA[u]; }
       S.D.demoTotals = t;
     }
-    syncRangeNote(meta.name, dem / (dem + rep));
-    el.statline.innerHTML = "<strong>" + escapeHtml(meta.name) + "</strong>: " + fmt(meta.n) + " census blocks · " + fmt(pop) + " people<br>2024: Harris " + pct(dem / (dem + rep)) + " · Trump " + pct(rep / (dem + rep)) + " (two-party)";
     el.k.value = meta.seats;
     el.target.dataset.touched = "";
     syncK();
@@ -238,7 +283,7 @@
     setColorMode("precinct");
     syncDemo(false);
     if (demoOn()) setColorMode("demo");
-    setStatus("idle", 0, "Showing 2024 results by precinct. Pick your settings and press <strong>Draw the map</strong>.");
+    setStatus("idle", 0, "Showing " + (cand().label === "Composite" ? "the composite" : cand().label + " results") + " by precinct. Pick your settings and press <strong>Draw the map</strong>.");
   }
 
   // ---------- settings ----------
@@ -329,18 +374,18 @@
     const lift = m === "liftD" || m === "liftR";
     if (m === "competitive") {
       el.marginLabel.textContent = "Toss-up range";
-      el.marginHint.textContent = "A district counts as competitive if the 2024 margin is within this many points.";
+      el.marginHint.textContent = "A district counts as competitive if its margin in the selected election is within this many points.";
       if (!el.margin.dataset.compTouched) el.margin.value = 5;
     } else if (lift) {
       el.marginLabel.textContent = "Safe-seat floor";
-      el.marginHint.textContent = "0 = most wins of any size. Above 0: first as many seats as possible won by at least this many points (2024 presidential); then, with that many locked, the weakest of them is made as strong as it can be, then the next weakest without lowering it, and so on, never dropping below the floor.";
+      el.marginHint.textContent = "0 = most wins of any size. Above 0: first as many seats as possible won by at least this many points (selected election); then, with that many locked, the weakest of them is made as strong as it can be, then the next weakest without lowering it, and so on, never dropping below the floor.";
       if (!el.margin.dataset.touched) el.margin.value = 0;
     } else {
       const gerry = m === "maxD" || m === "maxR";
       el.marginLabel.textContent = gerry ? "Safe-seat floor" : "Safe-seat margin";
       el.marginHint.textContent = gerry
-        ? "First, as many districts as possible won by at least this many points (2024 presidential). Then, with those locked, as many narrower wins as possible. Then every other district, best first, is pushed as close to this floor as it will go, without giving up a seat. Safe seats can give up surplus votes along the way, but never drop below the floor."
-        : "A seat only counts if the winner leads by at least this many points in the 2024 presidential vote. 0 = any win.";
+        ? "First, as many districts as possible won by at least this many points (selected election). Then, with those locked, as many narrower wins as possible. Then every other district, best first, is pushed as close to this floor as it will go, without giving up a seat. Safe seats can give up surplus votes along the way, but never drop below the floor."
+        : "A seat only counts if the winner leads by at least this many points in the selected presidential vote. 0 = any win.";
       if (!el.margin.dataset.touched) el.margin.value = 3;
     }
     syncMargin();
@@ -359,7 +404,7 @@
     S.seedUsed = seed;
     const m = mode();
     return {
-      k, mode: m, seed, effort: el.effort.value, curve: el.form.elements.curve.value,
+      k, mode: m, seed, effort: el.effort.value, curve: el.form.elements.curve.value, curveShift: 0.5 - window.RedistrictEngine.usShare(S.election || "2024"),
       minPP: +el.minpp.value,
       minMajority: S.D && S.D.demoTotals ? minMajority(k) : null,
       majorityRule: majRule(),
@@ -620,9 +665,7 @@
       return;
     }
     if (S.colorMode === "precinct" || !S.assign) {
-      const pc = new Uint32Array(D.np);
-      for (let p = 0; p < D.np; p++) pc[p] = leanPacked[leanIndex(D.pmargin[p])];
-      for (let u = 0; u < n; u++) colors[u] = pc[A.precinct[u]];
+      for (let u = 0; u < n; u++) colors[u] = leanPacked[leanIndex(D.bmargin[u])];
       S.map.setPlan(colors, S.assign, S.assign ? districtLabels() : []);
       return;
     }
@@ -654,7 +697,7 @@
       el.legend.innerHTML = '<span class="muted">Each color is a district; neighbors always differ. Numbers label each district.</span>' + countyLegend();
       return;
     }
-    const what = S.colorMode === "precinct" || !S.assign ? "Precinct margin, 2024" : "District margin, 2024";
+    const what = (S.colorMode === "precinct" || !S.assign ? "Precinct margin, " : "District margin, ") + cand().label;
     const bins = LEAN.slice().reverse();
     el.legend.innerHTML = '<span class="rd-legend-title">' + what + '</span><span class="rd-ramp">' +
       bins.map((b) => '<span class="rd-ramp-cell" style="background:' + b.color + '" title="' + b.label + '"></span>').join("") +
@@ -675,13 +718,16 @@
       return;
     }
     const D = S.D, A = D.A, m = D.meta, g = D.graph, li = g.attach[u];
-    const p = A.precinct[u];
+    const p = A.precinct[u], c = cand();
     const pd = m.precincts.dem[p], pr = m.precincts.rep[p], pt = pd + pr;
     const county = m.counties[A.county[u]].name;
     const pname = m.precincts.id[p].replace(/^\d{5}-?/, "") || m.precincts.id[p];
+    const bm = D.bmargin[u];
     let html = '<div class="rd-tip-h">Block ' + blockGeoid(u) + ' <span class="muted">' + escapeHtml(county) + "</span></div>" +
-      '<div class="mono small">' + fmt(A.pop[u]) + " people" + (g.dem[li] + g.rep[li] >= 0.5 ? " · est. " + fmt(g.dem[li]) + " Harris, " + fmt(g.rep[li]) + " Trump" : "") + "</div>" +
-      '<div class="mono small muted">Precinct ' + escapeHtml(pname) + ": " + (pt ? "Harris " + pct(pd / pt) + " · Trump " + pct(pr / pt) : "no votes reported") + "</div>";
+      '<div class="mono small">' + fmt(A.pop[u]) + " people" + (g.dem[li] + g.rep[li] >= 0.5 ? " · est. " + fmt(g.dem[li]) + " " + escapeHtml(c.dem) + ", " + fmt(g.rep[li]) + " " + escapeHtml(c.rep) : "") + "</div>" +
+      (c.key === "2024"
+        ? '<div class="mono small muted">Precinct ' + escapeHtml(pname) + ": " + (pt ? "Harris " + pct(pd / pt) + " · Trump " + pct(pr / pt) : "no votes reported") + "</div>"
+        : '<div class="mono small muted">' + (c.method === "county" ? "Area estimate (county result, 2024 pattern)" : c.method === "composite" ? "Area, composite" : "Area estimate") + ": " + escapeHtml(c.dem) + " " + pct((100 + bm) / 200) + " · " + escapeHtml(c.rep) + " " + pct((100 - bm) / 200) + "</div>");
     const demoLine = (o) => '<div class="mono small">Adults: ' + DEMO.map((x, g) => x.name + " " + pct(demoShares(o)[g], 0)).join(" · ") + "</div>";
     if (demoOn() && A.vap[u] > 0) html += demoLine({ vap: A.vap[u], vapW: A.vapW[u], vapB: A.vapB[u], vapH: A.vapH[u], vapA: A.vapA[u] });
     let di = -1;
@@ -733,7 +779,7 @@
       escapeHtml(goal.text || "") + (!r.gerry && S.opts.margin > 0 && S.opts.mode !== "neutral" && S.opts.mode !== "competitive" && S.opts.mode !== "proportional" ? "<br>Safe (" + S.opts.margin + "+ pts): " + r.seats.safeD + " D, " + r.seats.safeR + " R" : ""), goalCls));
     if (r.gerry && r.gerry.lift) tiles.push(tile("Gerrymander result", gerryBars(r), (r.gerry.floor > 0 ? "Seats won by " + r.gerry.floor + "+ were maximized first; then, with that many locked, the weakest of them" : "Wins were maximized first; then, with every win locked, the weakest win") + " was made as strong as it would go; then the next weakest, without lowering the first; and so on up.", "rd-tile-wide"));
     else if (r.gerry) tiles.push(tile("Gerrymander result", gerryBars(r), "Safe seats were maximized first, then wins under the floor; then every other district, best first, was pushed as close to the floor as it would go without giving up a seat. Safe seats could shed surplus votes to help, but never below the floor.", "rd-tile-wide"));
-    tiles.push(tile("Vote vs. seats", pct(r.stateShare) + " → " + pct(dWins / k, 0), "Harris share of the two-party vote, and of seats"));
+    tiles.push(tile("Vote vs. seats", pct(r.stateShare) + " → " + pct(dWins / k, 0), escapeHtml(cand().dem) + " share of the two-party vote, and of seats"));
     if (c) {
       tiles.push(tile("Contiguity", c.ok ? "✓ all " + fmt(k) : "✗ " + c.broken.length + " broken",
         c.ok
@@ -817,7 +863,7 @@
     const lo = Math.max(0, Math.min(0.2, Math.floor(Math.min(ds[0].share, tMin) * 10) / 10)), hi = Math.min(1, Math.max(0.8, Math.ceil(Math.max(ds[k - 1].share, tMax) * 10) / 10));
     const y = (v) => padT + ih - ((v - lo) / (hi - lo)) * ih;
     const slot = iw / k, gap = slot > 4 ? 2 : 0, bw = Math.max(0.5, slot - gap);
-    let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Harris share of the two-party vote in each district, sorted">';
+    let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + escapeHtml(cand().dem) + ' share of the two-party vote in each district, sorted">';
     for (let v = lo; v <= hi + 1e-9; v += 0.1) {
       const yy = y(v).toFixed(1);
       s += '<line class="rd-grid' + (Math.abs(v - 0.5) < 1e-9 ? " rd-grid-50" : "") + '" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -834,7 +880,7 @@
       const bar = '<rect class="' + cls + '" x="' + x.toFixed(2) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(2) + '" height="' + h.toFixed(1) + '" rx="' + Math.min(3, bw / 3).toFixed(1) + '"/>';
       if (interactive) {
         s += '<g class="rd-barg" data-d="' + d.id + '"><rect class="rd-hit" x="' + (padL + i * slot).toFixed(2) + '" y="' + padT + '" width="' + slot.toFixed(2) + '" height="' + ih + '"/>' + bar +
-          "<title>District " + (d.id + 1) + ": Harris " + pct(d.share) + " (" + marginText(m) + ")</title></g>";
+          "<title>District " + (d.id + 1) + ": " + escapeHtml(cand().dem) + " " + pct(d.share) + " (" + marginText(m) + ")</title></g>";
       } else s += bar;
     });
     if (targets) s += '<polyline class="rd-target-line" points="' + targets.map((t, i) => (padL + (i + 0.5) * slot).toFixed(1) + "," + y(t).toFixed(1)).join(" ") + '"/>';
@@ -868,12 +914,13 @@
   const RANGE_HALF = 0.1;
   function marginLabel(share) { const m = 100 * (2 * share - 1); return Math.abs(m) < 0.05 ? "even" : (m > 0 ? "D+" : "R+") + Math.abs(m).toFixed(1); }
   function rangeWindow(V) {
-    const c = V + 0.5 - window.RedistrictEngine.US2024_SHARE;
+    const c = V + 0.5 - window.RedistrictEngine.usShare(S.election || "2024");
     return { center: c, lo: Math.max(0, c - RANGE_HALF), hi: Math.min(1, c + RANGE_HALF) };
   }
   function syncRangeNote(name, V) {
     const w = rangeWindow(V);
-    el.rangeNote.textContent = "Centered on the state's 2024 margin shifted to a tied national vote (the US was R+1.5). " + name + " (" + marginLabel(V) + ") is centered on " + marginLabel(w.center) + ", so every statewide margin from " + marginLabel(w.lo) + " to " + marginLabel(w.hi) + " counts the same.";
+    const us = window.RedistrictEngine.usShare(S.election || "2024"), lbl = S.election === "composite" ? "composite" : (S.election || "2024");
+    el.rangeNote.textContent = "Centered on the state's " + lbl + " margin shifted to a tied national vote (the US was " + marginLabel(us) + "). " + name + " (" + marginLabel(V) + ") is centered on " + marginLabel(w.center) + ", so every statewide margin from " + marginLabel(w.lo) + " to " + marginLabel(w.hi) + " counts the same.";
   }
   function rangeCurve() { return S.opts && S.opts.mode === "proportional" && S.opts.curve === "range"; }
   function curveGap(r) {
@@ -928,8 +975,9 @@
       const v = Math.min(x1, Math.max(x0, x0 + ((px - padL) / iw) * (x1 - x0))), x = v - V;
       cross.setAttribute("x1", X(v).toFixed(1)); cross.setAttribute("x2", X(v).toFixed(1)); cross.setAttribute("visibility", "visible");
       const seats = seatsAt(sh, x, V), sw = 100 * x;
-      tip.innerHTML = '<div class="rd-tip-h">Harris ' + pct(v) + " statewide</div>" +
-        '<div class="mono small muted">' + (Math.abs(sw) < 0.05 ? "2024 result" : "Harris votes ×" + (v / V).toFixed(2) + ", Trump votes ×" + ((1 - v) / (1 - V)).toFixed(2) + " everywhere") + "</div>" +
+      const cn = cand();
+      tip.innerHTML = '<div class="rd-tip-h">' + escapeHtml(cn.dem) + " " + pct(v) + " statewide</div>" +
+        '<div class="mono small muted">' + (Math.abs(sw) < 0.05 ? (cn.label === "Composite" ? "Composite" : cn.label + " result") : escapeHtml(cn.dem) + " votes ×" + (v / V).toFixed(2) + ", " + escapeHtml(cn.rep) + " votes ×" + ((1 - v) / (1 - V)).toFixed(2) + " everywhere") + "</div>" +
         '<div class="mono small">This map: ' + seats + " D, " + (k - seats) + " R</div>" +
         '<div class="mono small">1-for-1 line: ' + (k * v).toFixed(1) + " D</div>";
       tip.hidden = false;
@@ -995,7 +1043,7 @@
     const settings = { districts: k, goal: m, goalName: GOAL_NAMES[m] || m };
     if (m === "target") settings.targetDemocraticSeats = o.targetD;
     if (m === "proportional") {
-      settings.seatsVotesLine = o.curve === "whole" ? "whole line equally" : o.curve === "range" ? "evenly within ±20 margin points (national-adjusted)" : "weighted around the 2024 vote";
+      settings.seatsVotesLine = o.curve === "whole" ? "whole line equally" : o.curve === "range" ? "evenly within ±20 margin points (national-adjusted)" : "weighted around the actual vote";
       if (o.curve === "range") { const w = rangeWindow(r.stateShare); settings.seatsVotesRange = { center: marginLabel(w.center), from: marginLabel(w.lo), to: marginLabel(w.hi), centerHarrisShare: round(w.center, 4), fromHarrisShare: round(w.lo, 4), toHarrisShare: round(w.hi, 4) }; }
     }
     if (m === "maxD" || m === "maxR" || m === "liftD" || m === "liftR") settings.safeSeatFloorPoints = o.margin;
@@ -1014,7 +1062,7 @@
       state: S.st, stateName: STATES[S.st].name,
       createdAt: new Date().toISOString(),
       finished: r.phase === "done",
-      data: { population: "2020 Census (PL 94-171), census blocks", votes: "2024 presidential results by precinct, split among blocks by voting-age population", units: "2020 census blocks (GEOID20)" },
+      data: { population: "2020 Census (PL 94-171), census blocks", votes: cand().key === "composite" ? "composite: each block's votes averaged over every presidential election " + window.RedistrictEngine.electionList(S.D.meta).map((x) => x.key).sort().join(", ") : cand().key + " presidential (" + cand().dem + " vs. " + cand().rep + "): " + ((window.RedistrictEngine.electionList(S.D.meta).find((x) => x.key === cand().key) || {}).source || ""), election: cand().key, units: "2020 census blocks (GEOID20)" },
       settings,
       summary: {
         seats: { democratic: r.seats.winD, republican: k - r.seats.winD },
@@ -1065,6 +1113,7 @@
   el.apply.addEventListener("click", () => start(true));
   el.form.elements.state.forEach((r) => r.addEventListener("change", () => loadState(r.value)));
   el.form.elements.mode.forEach((r) => r.addEventListener("change", syncMode));
+  el.election.addEventListener("change", onElectionChange);
   el.k.addEventListener("input", syncK);
   el.k.addEventListener("change", () => { el.k.value = kValue(); syncK(); });
   el.kReset.addEventListener("click", () => { if (!S.D) return; el.k.value = S.D.meta.seats; el.target.dataset.touched = ""; syncK(); });

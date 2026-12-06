@@ -354,6 +354,24 @@ for (const st of Object.keys(EXPECT)) {
     assert.ok(Math.abs(dem - pd) / pd < 1e-4 && Math.abs(rep - pr) / pr < 1e-4, dem + " / " + pd);
     assert.ok(Math.abs(dem / (dem + rep) - EXPECT[st].share) < 0.003);
   });
+  test(st + ": every election's block votes add up to its statewide totals; composite is their average", () => {
+    const { meta, A } = loaded[st];
+    const list = RE.electionList(meta);
+    assert.deepStrictEqual(list.map((e) => e.key), ["2024", "2020", "2016", "2012", "2008", "2004", "2000"]);
+    let cd = 0, cr = 0;
+    for (const e of list) {
+      const v = RE.electionVotes(meta, A, e.key);
+      let d = 0, r = 0;
+      for (let u = 0; u < meta.n; u++) { d += v.dem[u]; r += v.rep[u]; }
+      const t = meta.elections[e.key].totals;
+      assert.ok(Math.abs(d - t[0]) / t[0] < 0.01 && Math.abs(r - t[1]) / t[1] < 0.01, e.key + ": " + d + "/" + t[0] + " " + r + "/" + t[1]);
+      cd += d; cr += r;
+    }
+    const c = RE.electionVotes(meta, A, "composite");
+    let d = 0, r = 0;
+    for (let u = 0; u < meta.n; u++) { d += c.dem[u]; r += c.rep[u]; }
+    assert.ok(Math.abs(d - cd / list.length) / d < 1e-6 && Math.abs(r - cr / list.length) / r < 1e-6);
+  });
   test(st + ": map images cover every populated block and the tiles exist", () => {
     const { meta } = loaded[st];
     const R = meta.raster;
