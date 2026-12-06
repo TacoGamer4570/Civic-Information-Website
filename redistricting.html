@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=20261206a">
-  <link rel="stylesheet" href="css/redistrict.css?v=20261206a">
+  <link rel="stylesheet" href="css/styles.css?v=20261206b">
+  <link rel="stylesheet" href="css/redistrict.css?v=20261206b">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -183,7 +183,7 @@
               <option value="1.5">Strongly</option>
               <option value="required">Required (split as few as possible)</option>
             </select>
-            <p class="hint small muted" id="rd-county-hint" hidden>Draws with whole counties, then splits as few counties as it can to even out population. After that, districts only change by moving whole counties (and by shifting the lines inside counties that are already split), so no other county is ever split. Takes longer, and shapes are less compact.</p>
+            <p class="hint small muted" id="rd-county-hint" hidden>Draws with whole counties, then splits as few counties as it can to even out population. A county bigger than a district gets as many districts drawn entirely inside it as fit (every resident of those districts lives in the county); only the leftover, too small for a district of its own, joins a district outside the county. Where a river with no land link cuts a county in two, each side counts on its own. After that, districts only change by moving whole counties (and by shifting the lines inside counties that are already split), so no other county is ever split. Takes longer, and shapes are less compact.</p>
           </div>
           <fieldset class="rd-field" id="rd-maj-field" hidden>
             <legend>Demographic target districts (adults)</legend>
@@ -385,8 +385,8 @@
     </div>
   </dialog>
 
-  <script src="js/redistrict/engine.js?v=20261206a"></script>
-  <script src="js/redistrict/map.js?v=20261206a"></script>
-  <script src="js/redistrict/app.js?v=20261206a"></script>
+  <script src="js/redistrict/engine.js?v=20261206b"></script>
+  <script src="js/redistrict/map.js?v=20261206b"></script>
+  <script src="js/redistrict/app.js?v=20261206b"></script>
 </body>
 </html>

@@ -263,6 +263,77 @@
       // splitting as few counties as it can (see treeStep).
       const countyLockOn = !!opts.countyLock, countyTreeOn = !!opts.countyTree;
       let splitCap = Infinity, extraSplits = 0;
+      // Whole districts inside big counties (opts.insideMin: [county, m] pairs): a
+      // county bigger than a district should hold m districts entirely inside it;
+      // only what's left over may join a district outside. The shortfall is the
+      // number of people (plus one per unit, so empty units count too) in the m most
+      // nearly inside districts that are from outside the county, in points of a
+      // district. It's scored until it reaches 0 and then locked; with
+      // opts.insideLockFromStart the level handed down may never grow.
+      const insList = countyOn && opts.insideMin ? opts.insideMin.filter((x) => x[1] > 0 && x[0] < nc) : [];
+      const insOn = insList.length > 0, nIns = insList.length;
+      const insIdx = new Int32Array(insOn ? nc : 1).fill(-1);
+      // (opts.insideCounty: the county each unit counts toward here, see createCountyPipeline)
+      const icounty = opts.insideCounty || county;
+      insList.forEach((x, i) => { insIdx[x[0]] = i; });
+      // insW: people of the county in each district; insU: its units there
+      const insW = insOn ? new Float64Array(nIns * k) : null, insU = insOn ? new Float64Array(nIns * k) : null, insBuf = [];
+      // insNow: districts entirely inside each county right now (from the last insideE);
+      // insGot: the locked count per county (no move may drop below it)
+      const insNow = new Int32Array(nIns), insGot = new Int32Array(nIns);
+      let curIns = 0, insLock = Infinity;
+      function insideE() {
+        let e = 0;
+        for (let i = 0; i < nIns; i++) {
+          const m = insList[i][1];
+          insBuf.length = 0;
+          // A district counts as inside when every person in it lives in the county
+          // (an empty block across the line, like a bridge approach, doesn't stop it).
+          // Score: people from outside, plus a point for any district not inside yet,
+          // plus a little for each empty outside unit so those still get tidied away.
+          let got = 0;
+          for (let d = 0; d < k; d++) {
+            const u = insU[i * k + d];
+            if (u <= 0) continue;
+            const outP = Math.max(0, dPop[d] - insW[i * k + d]), outU = dCnt[d] - u;
+            insBuf.push(outP + (outP >= 0.5 ? ideal / 100 : 0) + 0.5 * outU);
+            if (outP < 0.5) got++;
+          }
+          insNow[i] = Math.min(got, m);
+          insBuf.sort((a, b) => a - b);
+          for (let j = 0; j < m; j++) e += j < insBuf.length ? insBuf[j] : 1.01 * ideal;
+        }
+        return (100 * e) / ideal;
+      }
+      // districts entirely inside each big county, and how many each needs
+      function insideCounts() {
+        return insList.map(([c, m], i) => { let got = 0; for (let d = 0; d < k; d++) if (insU[i * k + d] > 0 && dPop[d] - insW[i * k + d] < 0.5) got++; return { county: c, need: m, got }; });
+      }
+      // lock the level reached: the shortfall may not grow, no county's count may drop
+      function insLockNow() { insLock = Math.min(insLock, curIns); for (let i = 0; i < nIns; i++) insGot[i] = Math.max(insGot[i], insNow[i]); }
+      function insRatchet() { if (insOn && !insDropped && (curIns < 1e-6 || insLock < Infinity)) insLockNow(); }
+      // (only the counts are locked: the people from outside in districts not yet
+      // inside stay in the score, but locking them too would block population trades)
+      function insBroken() {
+        if (insLock === Infinity) return false;
+        insideE();
+        for (let i = 0; i < nIns; i++) if (insNow[i] < insGot[i]) return true;
+        return false;
+      }
+      // last resort when population can't be balanced: drop the lock (population comes first)
+      let insDropped = false;
+      function dropInsideLock() {
+        if (insLock === Infinity || insDropped) return false;
+        // only if a district that's off has people in one of those counties (otherwise
+        // the lock isn't what's in the way)
+        const lim = tol * ideal + 1e-6;
+        let rel = false;
+        for (let d = 0; d < k && !rel; d++) if (Math.abs(dPop[d] - ideal) > lim) for (let i = 0; i < nIns; i++) if (insU[i * k + d] > 0) { rel = true; break; }
+        if (!rel) return false;
+        insDropped = true; insLock = Infinity; insGot.fill(0);
+        notes.push("Population couldn't be balanced with every whole district kept inside its county, so that was relaxed.");
+        return true;
+      }
 
       // partisan requirements: top `needD` districts must be >= 50%+h for Dems,
       // bottom `needR` must be <= 50%-h. Max modes raise the requirement step by step.
@@ -503,6 +574,7 @@
         }
         splits = 0;
         for (let c = 0; c < nc; c++) if (cPresent[c] > 1) splits += cPresent[c] - 1;
+        if (insOn) { insW.fill(0); insU.fill(0); for (let u = 0; u < n; u++) { const i = insIdx[icounty[u]]; if (i >= 0) { insW[i * k + assign[u]] += pop[u]; insU[i * k + assign[u]]++; } } }
         compSum = 0; penSum = 0; cntSafeD = cntSafeR = cntComp = cntWinD = 0;
         cntTier.fill(0);
         floorSum = 0;
@@ -576,6 +648,9 @@
       // lockOk), and once seats are locked the later phases can't fix much, so the
       // districts need to meet it before the search starts.
       if (isMax && minPP > 0 && phases.includes("search")) phases.splice(phases.indexOf("search"), 0, "shape");
+      // whole districts inside big counties come first: drawn before anything else, then locked
+      if (insOn && !opts.insideLockFromStart) phases.unshift("inside");
+      let insBest = Infinity, insBestAssign = null;
       let phaseIdx = -1;
 
       // During the goal search the minimum compactness is a hard floor: no move may
@@ -586,6 +661,7 @@
       let floorBefore = Infinity;
       function lockOk() {
         if (countyLockOn && splits > splitCap) return false;
+        if (insBroken()) return false;
         if (phase === "search" && minPP > 0 && floorSum > floorBefore + 1e-9) return false;
         if (demoLock && !demoLockOk()) return false;
         if (!lock) return true;
@@ -602,7 +678,12 @@
         return cntSafeD >= lock.safeD && cntSafeR >= lock.safeR && (lock.fair == null || curFair <= lock.fair);
       }
       // a district below the minimum counts 3x per point of shortfall, on top of the usual shape cost
-      function energy() { return wPart * partE + wComp * (compSum + 3 * floorSum) + wCty * splits + penSum + (demoStage ? 10 * curStage : 0); }
+      function energy() {
+        if (insOn) curIns = insideE();
+        // (not while first balancing population: that comes first, then this)
+        const wIns = phase === "balance" && insLock === Infinity ? 0 : 3;
+        return wPart * partE + wComp * (compSum + 3 * floorSum) + wCty * splits + penSum + (demoStage ? 10 * curStage : 0) + wIns * curIns;
+      }
 
       // ----- random cut edge -----
       function randomCutEdge() {
@@ -619,11 +700,20 @@
       function find(x) { while (uf[x] !== x) { uf[x] = uf[uf[x]]; x = uf[x]; } return x; }
       function randomTree(m, le) {
         // Kruskal with i.i.d. random weights == edges in uniformly random order (Fisher-Yates).
-        for (let i = 0; i < le; i++) perm[i] = i;
+        // While drawing whole districts inside big counties, edges inside a county come
+        // first: each county is then one branch of the tree, so cutting inside that
+        // branch leaves a half that lies entirely in the county.
+        let s0 = le;
+        if (insOn && phase === "inside") {
+          s0 = 0;
+          for (let i = 0; i < le; i++) if (icounty[nodes[la[i]]] === icounty[nodes[lb[i]]]) perm[s0++] = i;
+          let t = s0;
+          for (let i = 0; i < le; i++) if (icounty[nodes[la[i]]] !== icounty[nodes[lb[i]]]) perm[t++] = i;
+        } else for (let i = 0; i < le; i++) perm[i] = i;
         for (let i = 0; i < m; i++) uf[i] = i;
         let te = 0;
         for (let i = 0; i < le && te < m - 1; i++) {
-          const r = i + ((rand() * (le - i)) | 0);
+          const r = i < s0 ? i + ((rand() * (s0 - i)) | 0) : i + ((rand() * (le - i)) | 0);
           const ei = perm[r]; perm[r] = perm[i]; perm[i] = ei;
           const ra = find(la[ei]), rb = find(lb[ei]);
           if (ra !== rb) { uf[ra] = rb; tEdgeA[te] = la[ei]; tEdgeB[te] = lb[ei]; te++; }
@@ -749,6 +839,19 @@
           if (main.size === compPop.length) return 0;
           const bestD = new Int32Array(compPop.length).fill(-1), bestL = new Float64Array(compPop.length).fill(-1);
           const acc = new Map();
+          // A stray piece doesn't join a district lying entirely inside a big county
+          // (see insideMin) unless the piece is from that county too, or there's no
+          // other neighbor: that would undo a whole district inside the county.
+          let home = null, compCty = null, okD = null, okL = null;
+          if (insOn) {
+            home = new Int32Array(k).fill(-2); compCty = new Int32Array(compPop.length).fill(-2);
+            for (let u = 0; u < n; u++) {
+              const c = icounty[u], d = assign[u], cc = comp[u];
+              home[d] = home[d] === -2 ? (insIdx[c] >= 0 ? c : -1) : home[d] === c ? c : -1;
+              compCty[cc] = compCty[cc] === -2 || compCty[cc] === c ? c : -1;
+            }
+            okD = new Int32Array(compPop.length).fill(-1); okL = new Float64Array(compPop.length).fill(-1);
+          }
           for (let u = 0; u < n; u++) {
             const c = comp[u];
             if (main.get(compKey[c]) === c) continue;
@@ -759,8 +862,10 @@
               const L = (acc.get(key) || 0) + nlen[j] + 1e-3;
               acc.set(key, L);
               if (L > bestL[c]) { bestL[c] = L; bestD[c] = dy; }
+              if (okD && (home[dy] < 0 || compCty[c] === home[dy]) && L > okL[c]) { okL[c] = L; okD[c] = dy; }
             }
           }
+          if (okD) for (let c = 0; c < compPop.length; c++) if (okD[c] >= 0) bestD[c] = okD[c];
           let mv = 0;
           for (let u = 0; u < n; u++) {
             const c = comp[u];
@@ -856,6 +961,7 @@
         if (massOn) { dm[mass[x] * k + from]--; dm[mass[x] * k + to]++; }
         if (!countyOn) return;
         const c = county[x];
+        if (insOn && insIdx[icounty[x]] >= 0) { const w = pop[x], i = insIdx[icounty[x]] * k; insW[i + from] -= w; insW[i + to] += w; insU[i + from]--; insU[i + to]++; }
         if (--cd[c * k + from] === 0) cPresent[c]--;
         if (cd[c * k + to]++ === 0) cPresent[c]++;
       }
@@ -891,6 +997,7 @@
         if (massOn) { dm[mass[x] * k + from]--; dm[mass[x] * k + to]++; }
         if (!countyOn) return;
         const c = county[x];
+        if (insOn && insIdx[icounty[x]] >= 0) { const w = pop[x], i = insIdx[icounty[x]] * k; insW[i + from] -= w; insW[i + to] += w; insU[i + from]--; insU[i + to]++; }
         if (--cd[c * k + from] === 0) { cPresent[c]--; if (cPresent[c] >= 1) splits--; }
         if (cd[c * k + to]++ === 0) { cPresent[c]++; if (cPresent[c] > 1) splits++; }
       }
@@ -919,7 +1026,7 @@
         if (demoStage) curStage = stageShortfall();
         if (wPart > 0) partE = partisanE();
         const newE = energy();
-        if (lockOk() && (phase !== "smooth" || pairInTol(A, B)) && accept(newE - curE)) { curE = newE; return true; }
+        if (lockOk() && (phase !== "smooth" || pairInTol(A, B)) && accept(newE - curE)) { curE = newE; insRatchet(); return true; }
         restoreSaved(A, B, saved);
         return false;
       }
@@ -979,6 +1086,13 @@
       function treeSetup() {
         countyIndex();
         const pairs = new Map();
+        // (districts entirely inside a big county: that county's index in insList, else -1)
+        let insHome = null;
+        if (insOn && insLock < Infinity) {
+          insHome = new Int32Array(k).fill(-1);
+          for (let i = 0; i < nIns; i++) for (let d = 0; d < k; d++) if (insU[i * k + d] > 0 && dPop[d] - insW[i * k + d] < 0.5) insHome[d] = i;
+        }
+        const cutOff = (a, b) => insHome[a] >= 0 && insU[insHome[a] * k + b] <= 0;
         for (let e = 0; e < E; e++) {
           if (econn[e] !== 1) continue; // districts that only meet across water can't trade over land
           const a = assign[eu[e]], b = assign[ev[e]];
@@ -987,7 +1101,9 @@
           if (pairs.has(key)) continue;
           let shared = false;
           for (let c = 0; c < nc && !shared; c++) if (cd[c * k + a] > 0 && cd[c * k + b] > 0) shared = true;
-          pairs.set(key, (shared ? 0 : 1) + 0.5 * rand());
+          // a district entirely inside a big county can only trade people with
+          // districts that also have some of that county: link it to others last
+          pairs.set(key, (shared ? 0 : 1) + 0.5 * rand() + (insHome && (cutOff(a, b) || cutOff(b, a)) ? 10 : 0));
         }
         const edges = [...pairs].sort((x, y) => x[1] - y[1]);
         const par = new Int32Array(k); for (let d = 0; d < k; d++) par[d] = d;
@@ -1124,7 +1240,7 @@
         for (const x of orphans) p += pop[x];
         if (p > maxPop) return 0;
         for (const x of orphans) forceMove(x, R);
-        if (districtOk(G) && districtOk(R)) { if (log) for (const x of orphans) log.push(x, G); return orphans.length; }
+        if (districtOk(G) && districtOk(R) && !insBroken()) { if (log) for (const x of orphans) log.push(x, G); return orphans.length; }
         for (let i = orphans.length - 1; i >= 0; i--) forceMove(orphans[i], G);
         return 0;
       }
@@ -1446,6 +1562,7 @@
         setStats(B, dPop[B] + pop[u], dDem[B] + dem[u], dRep[B] + rep[u], dArea[B] + area[u], dPerim[B] + border[u] - 2 * inB, dCnt[B] + 1);
         moveCounty(u, A, B); assign[u] = B;
         refresh(A); refresh(B);
+        if (insBroken()) { unmoveUnit(u, A, B, saved); moveFail = "would break a whole district inside a county"; return null; }
         return saved;
       }
       function unmoveUnit(u, A, B, saved) { assign[u] = A; moveCountyRaw(u, B, A); restoreSaved(A, B, saved); }
@@ -1537,7 +1654,7 @@
           if (demoStage) curStage = stageShortfall();
           if (wPart > 0) partE = partisanE();
           const newE = energy();
-          if (lockOk() && (!smooth || pairInTol(A, B)) && (newE <= curE || rand() < Math.exp(-(newE - curE) / T))) { accepted++; curE = newE; return true; }
+          if (lockOk() && (!smooth || pairInTol(A, B)) && (newE <= curE || rand() < Math.exp(-(newE - curE) / T))) { accepted++; curE = newE; insRatchet(); return true; }
           unmoveUnit(b, B, A, s2); unmoveUnit(a, A, B, s1);
           return false;
         }
@@ -1590,7 +1707,11 @@
         if (!best) best = { assign: new Int32Array(n), E: Infinity };
         best.assign.set(assign); best.E = curE;
       }
-      function restore(a) { assign.set(a); recomputeAll(); curE = energy(); }
+      function restore(a) {
+        assign.set(a); recomputeAll(); curE = energy();
+        // (an earlier map may sit below the lock: the lock follows it down)
+        if (insLock < Infinity) { insLock = Math.max(insLock, curIns); for (let i = 0; i < nIns; i++) insGot[i] = Math.min(insGot[i], insNow[i]); }
+      }
       function worstDev() { let w = 0; for (let d = 0; d < k; d++) w = Math.max(w, Math.abs(dPop[d] - ideal) / ideal); return w; }
 
       function enterPhase(p) {
@@ -1614,6 +1735,12 @@
           if (strictPop && !countyTreeOn && worstDev() > tol) exactBalance();
           wPart = 0; wComp = compact ? 0.1 : 0; wCty = wCounty * 0.05; T0 = tune.balanceT0; T1 = tune.balanceT1; recomProb = tune.balanceRecom;
           phaseBudget = Math.max(20000, searchBudget, 3 * n, 2000 * k);
+        } else if (p === "inside") {
+          setTol(baseTol);
+          wPart = 0; wComp = compact ? 0.1 : 0; wCty = wCounty * 0.05;
+          T0 = tune.searchT0; T1 = tune.searchT1; recomProb = 0.6;
+          phaseBudget = Math.max(60000, 3 * searchBudget, 4000 * k);
+          insBest = Infinity;
         } else if (p === "shape") {
           setTol(baseTol);
           lock = null;
@@ -1709,6 +1836,7 @@
           if (mass) repairContiguity();
         }
         recomputeAll();
+        if (insOn) { curIns = insideE(); if (opts.insideLockFromStart || curIns < 1e-6) insLockNow(); }
         if (countyLockOn) splitCap = Math.max(splits, opts.splitCap || 0);
         if (opts.lockFromStart && mode !== "neutral") lock = currentLock();
         if ((opts.lockFromStart || opts.demoLockFromStart) && demoActive) lockDemo();
@@ -1816,6 +1944,16 @@
             restore(best.assign);
             finishSearch(false);
           }
+        } else if (phase === "inside") {
+          if (curIns < insBest - 1e-9 && popOk()) { insBest = curIns; insBestAssign = Int32Array.from(assign); }
+          if ((check && curIns < 1e-6 && popOk()) || phaseStep >= phaseBudget) {
+            // keep the best map (fewest people from outside), and lock that level
+            if (curIns > insBest + 1e-9 && insBestAssign) restore(insBestAssign);
+            curE = energy(); insLockNow();
+            const sh = insideCounts().reduce((a, x) => a + Math.max(0, x.need - x.got), 0);
+            if (sh) notes.push("Couldn't draw every district that fits inside the counties bigger than a district; " + sh + " short.");
+            nextPhase();
+          }
         } else if (phase === "shape") {
           // done once every district meets the minimum (or out of steps)
           if ((check && floorSum === 0 && popOk()) || phaseStep >= phaseBudget) nextPhase();
@@ -1878,6 +2016,7 @@
           // stopping the balancing: loosen it a little, up to 4 times, before giving up
           // on this map. Seat counts are never loosened.
           if (lock && softRelax < 4 && loosenLock()) { softRelax++; phaseStep = 0; return true; }
+          if (dropInsideLock()) { phaseStep = 0; return true; }
           return false;
         }
         stuckRounds++;
@@ -1885,6 +2024,7 @@
         // let tiny population fixes win over shape while it's stuck
         if (phase === "balance" && wComp > 0) { wComp = Math.max(0.01, wComp * 0.5); curE = energy(); }
         if (lock && stuckRounds >= 2) relaxLock();
+        if (stuckRounds >= 4) dropInsideLock();
         if (countyLockOn && stuckRounds >= 2 && splits >= splitCap) {
           splitCap++; extraSplits++;
           const i = notes.findIndex((x) => x.startsWith("Population couldn't be evened out"));
@@ -2146,7 +2286,7 @@
           minPP, belowMinPP: minPP > 0 ? districts.filter((x) => x.pp < minPP - 1e-9).length : 0,
           curveDev: fairness(),
           curveWindow: { lo: stateShare + xLo, hi: stateShare + xHi }, // statewide Harris shares the curve is scored over                       // gap from the 1-for-1 seats-votes line (points), lower is better
-          splitCounties: countyOn ? splitCounties : null, countySplits: splits,
+          splitCounties: countyOn ? splitCounties : null, countySplits: splits, inside: insOn ? insideCounts() : null,
           contiguity: full ? verifyContiguity() : null,
           goal: phase === "search" || phase === "balance" || phase === "init" ? progressGoal() : goal,
           acceptRate: proposals ? accepted / proposals : 0,
@@ -2156,6 +2296,10 @@
         };
       }
       function progressGoal() {
+        if (phase === "inside") {
+          const c = insideCounts(), got = c.reduce((a, x) => a + Math.min(x.got, x.need), 0), need = c.reduce((a, x) => a + x.need, 0);
+          return { achieved: false, text: "Drawing whole districts inside the counties bigger than a district: " + got + " of " + need + " so far" };
+        }
         if (phase !== "search") {
           if (phase !== "balance") return { achieved: false, text: goal.text };
           if (countyTreeOn) {
@@ -2208,7 +2352,7 @@
           if (phase === "polish" || phase === "shape") { nextPhase(); }
           else if (phase === "final") { if (best) restore(best.assign); phase = "done"; }
           else if (phase === "smooth") phase = "done";
-          else if (phase === "search" || phase === "balance") {
+          else if (phase === "search" || phase === "balance" || phase === "inside") {
             phaseStep = phaseBudget; targetSteps = phaseBudget; searchTotal = Infinity; stepOnce();
           }
           forceSkip = false;
@@ -2425,10 +2569,59 @@
       const big = new Uint8Array(fine.nc);
       let forced = 0;
       for (let c = 0; c < fine.nc; c++) if (cPop[c] > ideal * (1 + userTol)) { big[c] = 1; forced++; }
+      // A county bigger than a district gets as many districts entirely inside it as
+      // fit (each at least the smallest size the tolerance allows); only the leftover,
+      // too small for a district of its own, joins a district outside the county.
+      // Counted per part of the county a district can actually span: its parts joined
+      // over land or by a water link (islands). Duval County (FL), for one, is cut in
+      // two by the St. Johns River with no link across, and neither side holds a whole
+      // district.
+      const insideMin = [];
+      {
+        const pr = new Int32Array(n); for (let u = 0; u < n; u++) pr[u] = u;
+        const fr = (x) => { while (pr[x] !== x) { pr[x] = pr[pr[x]]; x = pr[x]; } return x; };
+        for (let e = 0; e < fine.E; e++) if (fine.econn[e] && fine.county[fine.eu[e]] === fine.county[fine.ev[e]]) { const a = fr(fine.eu[e]), b = fr(fine.ev[e]); if (a !== b) pr[a] = b; }
+        const partPop = new Map();
+        for (let u = 0; u < n; u++) if (big[fine.county[u]]) { const r = fr(u); partPop.set(r, (partPop.get(r) || 0) + fine.pop[u]); }
+        const mOf = new Int32Array(fine.nc), minSize = ideal * (1 - Math.min(userTol, 0.5));
+        for (const [r, pp] of partPop) mOf[fine.county[r]] += Math.floor(pp / minSize + 1e-9);
+        for (let c = 0; c < fine.nc; c++) if (big[c] && mOf[c] > 0) insideMin.push([c, mOf[c]]);
+      }
+      // For that count, a piece of a county cut off from the rest of it (connected over
+      // land only to one other county, like the bit of Rockwall County across Lake Ray
+      // Hubbard that only touches Dallas County) counts as part of that other county:
+      // whatever district takes it has to reach it through that county anyway.
+      const insCounty = Int32Array.from(fine.county);
+      {
+        const pPop = new Map(), mainP = new Int32Array(fine.nc).fill(-1), mainPop = new Float64Array(fine.nc).fill(-1);
+        for (let u = 0; u < n; u++) pPop.set(piece[u], (pPop.get(piece[u]) || 0) + fine.pop[u] + 1e-6);
+        for (const [pc, pp] of pPop) { const c = fine.county[pc]; if (pp > mainPop[c]) { mainPop[c] = pp; mainP[c] = pc; } }
+        const touch = new Map(); // detached piece -> the one other county it touches over land (-1: several)
+        for (let e = 0; e < fine.E; e++) {
+          if (fine.econn[e] !== 1) continue;
+          const a = fine.eu[e], b = fine.ev[e], ca = fine.county[a], cb = fine.county[b];
+          if (ca === cb) continue;
+          for (const [x, cy] of [[a, cb], [b, ca]]) {
+            const pc = piece[x];
+            if (pc === mainP[fine.county[x]]) continue;
+            const t = touch.get(pc);
+            touch.set(pc, t === undefined || t === cy ? cy : -1);
+          }
+        }
+        for (let u = 0; u < n; u++) { const t = touch.get(piece[u]); if (t !== undefined && t >= 0 && big[t]) insCounty[u] = t; }
+      }
+      // the same for aggregated units: the county of the unit's most populous block
+      function insFor(groupOf, m) {
+        const out = new Int32Array(m), bp = new Float64Array(m).fill(-1);
+        for (let u = 0; u < n; u++) { const a = groupOf[u]; if (fine.pop[u] > bp[a]) { bp[a] = fine.pop[u]; out[a] = insCounty[u]; } }
+        return out;
+      }
       const labelA = new Float64Array(n);
       // whole counties (a county split by a river or a road strip is still one unit here;
       // the block stage sorts out its land connections)
-      for (let u = 0; u < n; u++) labelA[u] = big[fine.county[u]] && group ? n + group[u] : 2 * n + fine.county[u];
+      // (precinct pieces are cut at county lines: a precinct's edge blocks can sit in the
+      // next county, and a unit must be in one county for the inside-county count)
+      for (let u = 0; u < n; u++) labelA[u] = big[fine.county[u]] && group ? 4 * n + group[u] * fine.nc + fine.county[u] : 2 * n + fine.county[u];
       const aggA = aggregate(fine, labelA);
       // whole counties are lumpy: they only aim for a loose balance here (the split
       // stage evens it out exactly, and a looser start leaves the goal search more room)
@@ -2453,7 +2646,7 @@
       }
       function init() {
         engA = createEngine(aggA.graph, Object.assign({}, opts, {
-          rand, tol: tolA, strictPop: false, unitName: "county",
+          rand, tol: tolA, strictPop: false, unitName: "county", insideMin, insideCounty: insFor(aggA.groupOf, aggA.graph.n),
           initialAssign: opts.startAssign ? project(aggA.groupOf, aggA.graph.n, opts.startAssign) : null,
           phases: neutral ? ["polish"] : ["search", "polish"],
           polishSteps: Math.max(20000, Math.round((opts.coarsePolishSteps || 40000) / 4)),
@@ -2467,7 +2660,7 @@
         for (let u = 0; u < n; u++) blockAssign[u] = ga[gof[u]];
         engB = createEngine(fine, Object.assign({}, opts, {
           rand, initialAssign: Int32Array.from(blockAssign), goal: engA.goal, unitName: "block",
-          countyLock: true, countyTree: true, phases: [], tune: fineTune, demoLockFromStart: true,
+          countyLock: true, countyTree: true, phases: [], tune: fineTune, demoLockFromStart: true, insideMin, insideLockFromStart: true, insideCounty: insCounty,
         }));
         engB.init();
         stage = "split";
@@ -2477,7 +2670,7 @@
         const a = engB.assign, seen = new Int32Array(fine.nc).fill(-1), split = new Uint8Array(fine.nc);
         for (let u = 0; u < n; u++) { const c = fine.county[u]; if (seen[c] < 0) seen[c] = a[u]; else if (seen[c] !== a[u]) split[c] = 1; }
         const labelC = new Float64Array(n);
-        for (let u = 0; u < n; u++) labelC[u] = split[fine.county[u]] ? (group ? group[u] : u) : 2 * n + piece[u];
+        for (let u = 0; u < n; u++) labelC[u] = split[fine.county[u]] ? (group ? 4 * n + group[u] * fine.nc + fine.county[u] : u) : 2 * n + piece[u];
         aggC = aggregate(fine, labelC);
         const init0 = project(aggC.groupOf, aggC.graph.n, a);
         const r = engB.report(false);
@@ -2485,7 +2678,7 @@
         for (let u = 0; u < aggC.graph.n; u++) { pp += aggC.graph.pop[u]; np2++; }
         const tolC = Math.min(0.05, Math.max(userTol, 0.005, 2 * (pp / np2) / ideal));
         engC = createEngine(aggC.graph, Object.assign({}, opts, {
-          rand, initialAssign: init0, goal: engA.goal, unitName: "precinct", countyLock: true, splitCap: 0,
+          rand, initialAssign: init0, goal: engA.goal, unitName: "precinct", countyLock: true, splitCap: 0, insideMin, insideLockFromStart: true, insideCounty: insFor(aggC.groupOf, aggC.graph.n),
           tol: tolC, strictPop: false, countyWeight: Math.max(1, opts.countyWeight || 0), demoLockFromStart: true,
           phases: neutral ? ["polish"] : ["search", "polish"], polishSteps: opts.coarsePolishSteps,
           tune: Object.assign({}, opts.tune && opts.tune.coarse),
@@ -2499,7 +2692,7 @@
         for (let u = 0; u < n; u++) init1[u] = gc[gof[u]];
         notesC = engC.report(false).notes.filter((x) => !/^(Reconnected|Couldn't reach)/.test(x));
         engD = createEngine(fine, Object.assign({}, opts, {
-          rand, initialAssign: init1, goal: engC.goal, unitName: "block", lockFromStart: true, countyLock: true,
+          rand, initialAssign: init1, goal: engC.goal, unitName: "block", lockFromStart: true, countyLock: true, insideMin, insideLockFromStart: true, insideCounty: insCounty,
           countyWeight: Math.max(1, opts.countyWeight || 0),
           phases: ["polish", "final"], polishSteps: opts.finePolishSteps, tune: fineTune,
         }));
@@ -2527,7 +2720,7 @@
         get stage() { return stage; },
         get phase() { return stage === "block" && engD.phase === "done" ? "done" : current().phase; },
         useCoarse: true,
-        get _engines() { return { engA, engB, engC, engD }; },
+        get _engines() { return { engA, engB, engC, engD, blockAssign }; },
         run(ms) { const done = current().run(ms); if (done) advance(); return this.phase === "done"; },
         finishNow() { current().finishNow(); if (current().phase === "done") advance(); },
         assignment,

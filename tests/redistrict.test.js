@@ -509,6 +509,26 @@ test("IA, required counties: few splits, contiguous over land, no new splits aft
   assert.ok(split.size <= r.splitCounties, "populated split counties " + split.size + " vs engine " + r.splitCounties);
 });
 
+test("NV, required counties: Clark County holds as many whole districts as fit (2), the rest joins one outside", () => {
+  const { meta, A, graph } = loaded.NV;
+  const g = RE.buildGraph(graph);
+  const p = RE.createPipeline(g, graph.group, { k: 4, mode: "neutral", tol: 0.005, seed: 1, searchSteps: 8000, coarsePolishSteps: 10 * meta.precincts.id.length, finePolishSteps: Math.round(0.5 * graph.n), countyRequired: true, countyWeight: 1.5 });
+  p.init();
+  while (!p.run(2000));
+  const r = p.report(true);
+  assert.ok(r.contiguity.ok && r.maxDev <= 0.005 + 1e-9, String(r.maxDev));
+  const clark = meta.counties.findIndex((c) => c.name === "Clark County");
+  assert.deepStrictEqual(r.inside.map((x) => [x.county, x.need, x.got]), [[clark, 2, 2]]);
+  // independent count from the census blocks: districts whose residents all live in Clark
+  const blocks = RE.expandAssign(graph, p.assignment());
+  const inC = new Float64Array(4), tot = new Float64Array(4);
+  for (let u = 0; u < meta.n; u++) { tot[blocks[u]] += A.pop[u]; if (A.county[u] === clark) inC[blocks[u]] += A.pop[u]; }
+  let whole = 0, partial = 0;
+  for (let d = 0; d < 4; d++) { if (inC[d] === tot[d]) whole++; else if (inC[d] > 0) partial++; }
+  assert.strictEqual(whole, 2, "districts entirely in Clark");
+  assert.strictEqual(partial, 1, "districts with only part of Clark");
+});
+
 test("TX: keeps balancing until every district is within ±0.001% (about ±7 people)", () => {
   const { graph } = loaded.TX;
   const g = RE.buildGraph(graph);

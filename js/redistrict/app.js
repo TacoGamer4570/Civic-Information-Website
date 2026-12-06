@@ -186,7 +186,7 @@
     el.statline.textContent = "Loading census blocks…";
     setStatus("idle", 0, "Loading " + STATES[st].name + "…");
     try {
-      if (!(window.REDISTRICT_DATA && window.REDISTRICT_DATA[st])) await loadScript("data/redistricting/" + st.toLowerCase() + ".js?v=20261206a");
+      if (!(window.REDISTRICT_DATA && window.REDISTRICT_DATA[st])) await loadScript("data/redistricting/" + st.toLowerCase() + ".js?v=20261206b");
       if (S.st !== st) return;
       el.loading.innerHTML = '<span class="mono">unpacking…</span>';
       const meta = window.REDISTRICT_DATA[st];
@@ -202,6 +202,14 @@
     }
   }
 
+  // required counties: districts drawn entirely inside each county bigger than a district
+  function insideShort(r) { return (r.inside || []).reduce((a, x) => a + Math.max(0, x.need - x.got), 0); }
+  function insideNote(r) {
+    const ins = r.inside;
+    if (!ins || !ins.length) return "";
+    const counties = S.D.meta.counties;
+    return " Districts entirely inside: " + ins.map((x) => escapeHtml(counties[x.county].name) + " " + x.got + (x.got < x.need ? " of " + x.need : "")).join(", ") + ".";
+  }
   // ---------- elections ----------
   // names for the selected election ("composite" averages every election)
   function cand() { return (S.D && S.D.cand) || { dem: "Harris", rep: "Trump", key: "2024", label: "2024" }; }
@@ -521,7 +529,7 @@
     if (r.phase === "smooth") return "refine";
     if (r.stage === "precinct" || r.stage === "county" || r.stage === "refine" || !r.useCoarse) {
       if (r.phase === "final") return "refine";
-      return r.phase === "shape" ? "balance" : r.phase;
+      return r.phase === "shape" || r.phase === "inside" ? "balance" : r.phase;
     }
     if (r.stage === "split") return "balance";
     return "refine";
@@ -565,7 +573,7 @@
         const goalText = r.goal.text ? r.goal.text[0].toLowerCase() + r.goal.text.slice(1) : "";
         const now = type === "paused" ? "paused" : r.stage === "block" && (r.phase === "polish" || r.phase === "final") && r.useCoarse
           ? "refining with census blocks"
-          : ({ init: "starting", balance: "balancing population", search: escapeHtml(goalText), polish: "making it compact", shape: "shaping districts before the partisan search", final: "final balancing" }[r.phase] || "") + " (moving " + unit + ")";
+          : ({ init: "starting", balance: "balancing population", search: escapeHtml(goalText), polish: "making it compact", shape: "shaping districts before the partisan search", inside: "drawing whole districts inside big counties", final: "final balancing" }[r.phase] || "") + " (moving " + unit + ")";
         text = "<strong>Superthinking · cycle " + r.endless.cycle + "</strong> · best so far: " + escapeHtml(best) + "<br><span class='muted'>Now " + now + ". Press <em>Stop &amp; keep best</em> whenever you like.</span>";
         setStatus(uiStep(r), r.phaseProgress, text);
       }
@@ -797,7 +805,7 @@
     if (r.splitCounties != null) {
       const cr = r.countyRequired;
       tiles.push(tile("County splits", fmt(r.splitCounties), "of " + S.D.meta.counties.length + " counties are split between districts" +
-        (cr ? ". Required mode: split as few as it could" + (cr.forced ? "; " + cr.forced + " " + (cr.forced === 1 ? "is" : "are") + " bigger than a district, so " + (cr.forced === 1 ? "it has" : "they have") + " to be split" : "") + ". Every other county is whole." : ""), cr ? "is-good" : ""));
+        (cr ? ". Required mode: split as few as it could" + (cr.forced ? "; " + cr.forced + " " + (cr.forced === 1 ? "is" : "are") + " bigger than a district, so " + (cr.forced === 1 ? "it has" : "they have") + " to be split" : "") + ". Every other county is whole." : "") + insideNote(r), cr && !insideShort(r) ? "is-good" : cr ? "is-warn" : ""));
     }
     const eg = r.efficiencyGap;
     tiles.push(tile("Efficiency gap", (Math.abs(eg) < 0.0005 ? "0%" : pct(Math.abs(eg))) + (Math.abs(eg) >= 0.0005 ? (eg > 0 ? " R" : " D") : ""), "Wasted-vote advantage. Above ~7% is a red flag."));
